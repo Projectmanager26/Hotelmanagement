@@ -28,17 +28,25 @@ window.API = (function() {
     getSession: () => req('/api/auth'),
     login: (login_id, password) => req('/api/auth', { method: 'POST', body: JSON.stringify({ login_id, password }) }),
     logout: () => req('/api/auth', { method: 'DELETE' }),
+    changePassword: (old_password, new_password, confirm_password) => req('/api/auth', { method: 'PUT', body: JSON.stringify({ old_password, new_password, confirm_password }) }),
     getConsole: () => req('/api/console'),
     action: (action, payload) => req('/api/console', { method: 'POST', body: JSON.stringify({ action, payload }) }),
+    sendReport: () => req('/api/send-report', { method: 'POST' }),
     uploadFile: async (file, folder = 'dishes') => {
       if (file.size > 4.1 * 1024 * 1024) throw new Error('File must be under 4 MB');
       const base64 = await fileToBase64(file);
       return req('/api/upload', { method: 'POST', body: JSON.stringify({ filename: file.name, contentType: file.type, base64, folder }) });
     },
-    getPublicMenu: (table) => req(`/api/public-menu${table ? '?table=' + encodeURIComponent(table) : ''}`),
+    getPublicMenu: (table, phone = '') => {
+      const q = new URLSearchParams();
+      if (table) q.set('table', table);
+      if (phone) q.set('phone', phone);
+      return req(`/api/public-menu?${q.toString()}`);
+    },
     placeOrder: (body) => req('/api/customer-order', { method: 'POST', body: JSON.stringify(body) }),
     sendPing: (body) => req('/api/customer-ping', { method: 'POST', body: JSON.stringify(body) }),
     sendFeedback: (body) => req('/api/customer-feedback', { method: 'POST', body: JSON.stringify(body) }),
+    reserveTable: (body) => req('/api/customer-reserve', { method: 'POST', body: JSON.stringify(body) }),
     exportCsvUrl: (table) => `/api/export-csv?table=${encodeURIComponent(table)}`
   };
 })();

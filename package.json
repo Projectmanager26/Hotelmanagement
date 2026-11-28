@@ -1,7 +1,7 @@
 {
-  "name": "restaurant-os-single-pro",
-  "version": "4.0.0",
-  "description": "Dedicated Single-Tenant Restaurant OS Pro (Vercel + Supabase)",
+  "name": "restaurant-os-v5-pro",
+  "version": "5.0.0",
+  "description": "Restaurant OS Pro v5.0 \u2014 Ultra-Fast Hardened Single-Tenant SaaS",
   "private": true,
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

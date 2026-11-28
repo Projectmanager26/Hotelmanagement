@@ -1,4 +1,10 @@
-const { getAdminDB, getClientIp, verifyAuth, cleanText, logAudit } = require('./_lib/security');
+const { getAdminDB, pepperPassword, getClientIp, verifyAuth, cleanText, cleanPhone, logAudit, upsertCustomer, ensureOpenSession, recalcSessionTotal } = require('./_lib/security');
+
+async function resolveSafeStaffId(db, userId) {
+  if (!userId) return null;
+  const { data } = await db.from('staff_users').select('id').eq('id', userId).maybeSingle();
+  return data ? data.id : null;
+}
 
 module.exports = async (req, res) => {
   try {
@@ -12,16 +18,20 @@ module.exports = async (req, res) => {
     const isMgr = isAdmin || user.role === 'manager';
 
     if (req.method === 'GET') {
-      const [cfgR, staffR, catsR, itemsR, tablesR, servicesR, ordersR, pingsR, fbR, auditR] = await Promise.all([
+      const [cfgR, staffR, catsR, itemsR, tablesR, sessionsR, servicesR, ordersR, pingsR, fbR, resR, invR, custR, auditR] = await Promise.all([
         db.from('restaurant_config').select('*').eq('id', 1).single(),
         db.from('staff_users').select('id,login_id,name,role,assigned_zone,on_duty,last_clock_in,active,created_at').order('created_at'),
         db.from('categories').select('*').order('sort_order'),
         db.from('menu_items').select('*').order('sort_order'),
         db.from('dining_tables').select('*').order('name'),
+        db.from('table_sessions').select('*').eq('status', 'open'),
         db.from('custom_services').select('*').order('sort_order'),
-        db.from('orders').select('*').order('created_at', { ascending: false }).limit(250),
+        db.from('orders').select('*').order('created_at', { ascending: false }).limit(300),
         db.from('service_pings').select('*').eq('resolved', false).order('created_at', { ascending: false }),
         db.from('customer_feedback').select('*').order('created_at', { ascending: false }).limit(100),
+        db.from('reservations').select('*').order('reserved_for', { ascending: true }).limit(100),
+        db.from('inventory_items').select('*').order('name'),
+        isMgr ? db.from('customers').select('*').order('lifetime_spend', { ascending: false }).limit(200) : Promise.resolve({ data: [] }),
         isMgr ? db.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100) : Promise.resolve({ data: [] })
       ]);
 
@@ -33,10 +43,14 @@ module.exports = async (req, res) => {
         categories: catsR.data || [],
         menu_items: itemsR.data || [],
         dining_tables: tablesR.data || [],
+        open_sessions: sessionsR.data || [],
         custom_services: servicesR.data || [],
         orders: ordersR.data || [],
         service_pings: pingsR.data || [],
         feedback: fbR.data || [],
+        reservations: resR.data || [],
+        inventory: invR.data || [],
+        customers: custR.data || [],
         audit_logs: auditR.data || []
       });
     }
@@ -44,24 +58,28 @@ module.exports = async (req, res) => {
     if (req.method === 'POST') {
       const { action, payload = {} } = req.body || {};
 
-      // ---- SHIFT CLOCK IN / CLOCK OUT (All Staff) ----
+      // ---- SHIFT CLOCK IN / OUT ----
       if (action === 'toggleDuty') {
-        const nextDuty = Boolean(payload.on_duty);
-        await db.from('staff_users').update({
-          on_duty: nextDuty,
-          ...(nextDuty ? { last_clock_in: new Date().toISOString() } : {})
-        }).eq('id', user.id);
-        await logAudit(user, nextDuty ? 'clock_in' : 'clock_out', {}, ip);
+        const safeId = await resolveSafeStaffId(db, user.id);
+        if (safeId) {
+          const nextDuty = Boolean(payload.on_duty);
+          await db.from('staff_users').update({
+            on_duty: nextDuty,
+            ...(nextDuty ? { last_clock_in: new Date().toISOString() } : {})
+          }).eq('id', safeId);
+          await logAudit(user, nextDuty ? 'clock_in' : 'clock_out', {}, ip);
+        }
         return res.status(200).json({ ok: true });
       }
 
-      // ---- CHEF ACCEPT ORDER (with optional message) ----
+      // ---- ACCEPT ORDER (Fixed orders_chef_id_fkey: verifies staff ID exists!) ----
       if (action === 'acceptOrder') {
         const now = new Date().toISOString();
         const msg = cleanText(payload.message, 200);
+        const safeChefId = await resolveSafeStaffId(db, user.id);
         const { data, error } = await db.from('orders').update({
           status: 'prep',
-          chef_id: user.id,
+          chef_id: safeChefId,
           chef_name: user.name,
           chef_message: msg,
           prep_started_at: now
@@ -71,21 +89,23 @@ module.exports = async (req, res) => {
         return res.status(200).json({ order: data });
       }
 
-      // ---- CHEF REJECT ORDER (with optional reason + accountability log) ----
+      // ---- REJECT ORDER (Fixed orders_chef_id_fkey + chef_can_reject check + recalc session) ----
       if (action === 'rejectOrder') {
         if (user.role === 'chef') {
           const { data: cfg } = await db.from('restaurant_config').select('chef_can_reject').eq('id', 1).single();
           if (cfg && cfg.chef_can_reject === false) return res.status(403).json({ error: 'Order rejection is disabled by Admin.' });
         }
         const reason = cleanText(payload.reason || 'Unavailable right now', 240);
+        const safeChefId = await resolveSafeStaffId(db, user.id);
         const { data, error } = await db.from('orders').update({
           status: 'rejected',
-          chef_id: user.id,
+          chef_id: safeChefId,
           chef_name: user.name,
           rejected_by: `${user.name} (${user.role})`,
           rejected_reason: reason
         }).eq('id', payload.id).select().single();
         if (error) throw error;
+        if (data.session_id) await recalcSessionTotal(db, data.session_id);
         await logAudit(user, 'order_rejected', { order_code: data.order_code, table: data.table_name, reason }, ip);
         return res.status(200).json({ order: data });
       }
@@ -105,13 +125,13 @@ module.exports = async (req, res) => {
         const allowed = ['ready', 'served', 'completed'];
         if (!allowed.includes(payload.status)) return res.status(400).json({ error: 'Invalid status' });
         const now = new Date().toISOString();
+        const safeId = await resolveSafeStaffId(db, user.id);
         const patch = { status: payload.status };
-        if (payload.status === 'ready') { patch.ready_at = now; if (!payload.skipChef) { patch.chef_id = user.id; patch.chef_name = user.name; } }
-        if (payload.status === 'served') { patch.served_at = now; patch.waiter_id = user.id; patch.waiter_name = user.name; }
+        if (payload.status === 'ready') { patch.ready_at = now; if (safeId) { patch.chef_id = safeId; patch.chef_name = user.name; } }
+        if (payload.status === 'served') { patch.served_at = now; if (safeId) { patch.waiter_id = safeId; patch.waiter_name = user.name; } }
         if (payload.status === 'completed') { patch.completed_at = now; }
         const { data, error } = await db.from('orders').update(patch).eq('id', payload.id).select().single();
         if (error) throw error;
-        if (payload.status === 'completed') await logAudit(user, 'order_completed', { order_code: data.order_code, table: data.table_name }, ip);
         return res.status(200).json({ order: data });
       }
 
@@ -121,34 +141,101 @@ module.exports = async (req, res) => {
         return res.status(200).json({ ok: true });
       }
 
-      // ---- MANUAL TABLE POS ORDER ----
-      if (action === 'createPosOrder') {
-        const { data: table } = await db.from('dining_tables').select('*').eq('id', payload.table_id).maybeSingle();
-        const { data: dbItems } = await db.from('menu_items').select('*').in('id', payload.items.map(i => i.id));
+      // ---- TABLE OPT-IN (Start Fresh Session) ----
+      if (action === 'tableOptIn') {
+        const { data: table } = await db.from('dining_tables').select('*').eq('id', payload.table_id).single();
+        const sess = await ensureOpenSession(db, table, payload.guest_name || 'Walk-in Guest', payload.guest_phone || '');
+        await logAudit(user, 'table_opt_in', { table: table.name, session_id: sess.id }, ip);
+        return res.status(200).json({ session: sess });
+      }
+
+      // ---- TABLE OPT-OUT / MARK CLEANED (Available to Waiter, Manager, Admin, Super Admin) ----
+      if (action === 'tableOptOut') {
+        const { data: table } = await db.from('dining_tables').select('*').eq('id', payload.table_id).single();
+        if (!table) return res.status(404).json({ error: 'Table not found.' });
+        const markClean = Boolean(payload.mark_cleaned);
+        if (table.active_session_id) {
+          const finalSess = await recalcSessionTotal(db, table.active_session_id);
+          await db.from('table_sessions').update({
+            status: 'closed',
+            closed_at: new Date().toISOString(),
+            closed_by: `${user.name} (${user.role})`
+          }).eq('id', table.active_session_id);
+          await db.from('orders').update({ status: 'completed', completed_at: new Date().toISOString() })
+            .eq('session_id', table.active_session_id).neq('status', 'rejected');
+          await db.from('service_pings').update({ resolved: true, resolved_by: user.name })
+            .eq('session_id', table.active_session_id);
+          await logAudit(user, 'table_opt_out', { table: table.name, grand_total: finalSess?.grand_total || 0, mark_cleaned: markClean }, ip);
+        }
+        await db.from('dining_tables').update({
+          status: markClean ? 'ready' : 'cleaning',
+          active_session_id: null
+        }).eq('id', table.id);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (action === 'markTableReady') {
+        await db.from('dining_tables').update({ status: 'ready', active_session_id: null }).eq('id', payload.table_id);
+        return res.status(200).json({ ok: true });
+      }
+
+      // ---- COUNTER / RECEPTIONIST OR TABLE POS ORDER ----
+      if (action === 'createPosOrder' || action === 'createCounterOrder') {
+        const isCounter = action === 'createCounterOrder' || !payload.table_id;
+        const { data: cfg } = await db.from('restaurant_config').select('loyalty_tiers').eq('id', 1).single();
+        const { data: table } = !isCounter ? await db.from('dining_tables').select('*').eq('id', payload.table_id).maybeSingle() : { data: null };
+        const { data: dbItems } = await db.from('menu_items').select('*').in('id', (payload.items || []).map(i => i.id));
+
         const verified = [];
         let subtotal = 0;
         let maxPrep = 10;
-        for (const reqI of payload.items) {
+        for (const reqI of (payload.items || [])) {
           const real = (dbItems || []).find(m => m.id === reqI.id);
           if (!real) continue;
           const qty = Math.max(1, parseInt(reqI.qty, 10) || 1);
-          verified.push({ id: real.id, name: real.name, emoji: real.emoji, variant: '', addons: [], price: Number(real.price), qty, checked: false });
-          subtotal += Number(real.price) * qty;
+          let unitPrice = Number(real.price);
+          if (reqI.variant) {
+            const vObj = (real.variants || []).find(v => v.name === reqI.variant);
+            if (vObj) unitPrice += Number(vObj.price_delta || 0);
+          }
+          const addons = [];
+          if (Array.isArray(reqI.addons)) {
+            for (const an of reqI.addons) {
+              const aObj = (real.addons || []).find(a => a.name === an);
+              if (aObj) { unitPrice += Number(aObj.price || 0); addons.push(aObj.name); }
+            }
+          }
+          verified.push({ id: real.id, name: real.name, emoji: real.emoji, photo_path: real.photo_path || '', variant: reqI.variant || '', addons, price: unitPrice, qty, checked: false });
+          subtotal += unitPrice * qty;
           maxPrep = Math.max(maxPrep, real.prep_mins || 15);
         }
+        if (!verified.length) return res.status(400).json({ error: 'Select at least one dish.' });
+
+        const gName = cleanText(payload.guest_name || (isCounter ? 'Counter Guest' : 'Guest'), 60);
+        const gPhone = cleanPhone(payload.guest_phone || '');
+        const customer = gPhone.length >= 7 ? await upsertCustomer(db, gName, gPhone, subtotal, cfg?.loyalty_tiers || []) : null;
+        const session = table ? await ensureOpenSession(db, table, gName, gPhone, customer?.id) : null;
+
+        const tableLabel = table ? (table.display_name ? `${table.name} (${table.display_name})` : table.name) : `COUNTER (${gName})`;
         const { data, error } = await db.from('orders').insert({
-          order_code: 'ORD-' + Math.floor(1000 + Math.random() * 9000),
+          order_code: (isCounter ? 'CNT-' : 'ORD-') + Math.floor(1000 + Math.random() * 9000),
+          session_id: session?.id || null,
           table_id: table?.id || null,
-          table_name: table?.name || 'Takeaway',
-          table_zone: table?.zone || 'Main Hall',
+          table_name: tableLabel,
+          table_zone: table?.zone || 'Counter',
+          guest_name: gName,
+          guest_phone: gPhone,
           items: verified, subtotal, total: subtotal, status: 'new',
-          notes: cleanText(payload.notes, 180), source: 'pos', target_prep_mins: maxPrep
+          notes: cleanText(payload.notes, 200),
+          source: isCounter ? 'counter' : 'pos',
+          target_prep_mins: maxPrep
         }).select().single();
         if (error) throw error;
+        if (session) await recalcSessionTotal(db, session.id);
         return res.status(201).json({ order: data });
       }
 
-      // ---- CHEF / ADMIN 86 STOCK & LOW-STOCK COUNTER ----
+      // ---- 86 STOCK & LOW-STOCK COUNTER ----
       if (action === 'updateStock') {
         const patch = {};
         if (payload.available !== undefined) patch.available = Boolean(payload.available);
@@ -161,29 +248,88 @@ module.exports = async (req, res) => {
         return res.status(200).json({ ok: true });
       }
 
-      // ---- TABLE TRANSFER & MERGE (Manager / Admin) ----
-      if (action === 'transferTable') {
-        if (!isMgr) return res.status(403).json({ error: 'Manager or Admin required.' });
-        const { data: dest } = await db.from('dining_tables').select('*').eq('id', payload.to_table_id).single();
-        await db.from('orders').update({ table_id: dest.id, table_name: dest.name, table_zone: dest.zone || 'Main Hall' })
-          .eq('table_id', payload.from_table_id)
-          .in('status', ['new', 'prep', 'ready', 'served']);
-        await logAudit(user, 'table_transfer_merge', { from: payload.from_table_id, to: dest.name }, ip);
+      // ---- INVENTORY CRUD ----
+      if (action === 'saveInventory') {
+        const rec = {
+          name: cleanText(payload.name, 80),
+          category: cleanText(payload.category || 'Ingredients', 40),
+          quantity: Math.max(0, Number(payload.quantity) || 0),
+          unit: cleanText(payload.unit || 'kg', 16),
+          min_threshold: Math.max(0, Number(payload.min_threshold) || 5),
+          updated_at: new Date().toISOString()
+        };
+        if (payload.id) await db.from('inventory_items').update(rec).eq('id', payload.id);
+        else await db.from('inventory_items').insert(rec);
+        return res.status(200).json({ ok: true });
+      }
+      if (action === 'adjustInventory') {
+        const { data: it } = await db.from('inventory_items').select('quantity').eq('id', payload.id).single();
+        const nextQty = Math.max(0, Number(it?.quantity || 0) + Number(payload.delta || 0));
+        await db.from('inventory_items').update({ quantity: nextQty, updated_at: new Date().toISOString() }).eq('id', payload.id);
+        return res.status(200).json({ ok: true });
+      }
+      if (action === 'deleteInventory') {
+        await db.from('inventory_items').delete().eq('id', payload.id);
         return res.status(200).json({ ok: true });
       }
 
-      // ---- KITCHEN PAUSE SWITCH (Manager / Admin) ----
+      // ---- MANAGER / ADMIN BELOW ----
+      if (!isMgr) return res.status(403).json({ error: 'Manager or Admin permission required.' });
+
+      // ---- RESERVATIONS ----
+      if (action === 'saveReservation') {
+        const table = payload.table_id ? (await db.from('dining_tables').select('id,name').eq('id', payload.table_id).maybeSingle()).data : null;
+        await db.from('reservations').insert({
+          table_id: table?.id || null,
+          table_name: table?.name || 'Any',
+          guest_name: cleanText(payload.guest_name, 60),
+          guest_phone: cleanPhone(payload.guest_phone),
+          party_size: Math.max(1, parseInt(payload.party_size, 10) || 2),
+          reserved_for: new Date(payload.reserved_for).toISOString(),
+          notes: cleanText(payload.notes, 200),
+          status: 'confirmed'
+        });
+        if (table) await db.from('dining_tables').update({ status: 'reserved', custom_welcome: cleanText(payload.custom_welcome || '', 200) }).eq('id', table.id);
+        return res.status(200).json({ ok: true });
+      }
+      if (action === 'setReservationStatus') {
+        const { data: r } = await db.from('reservations').update({ status: payload.status }).eq('id', payload.id).select().single();
+        if (r?.table_id && payload.status === 'seated') {
+          const { data: t } = await db.from('dining_tables').select('*').eq('id', r.table_id).single();
+          if (t) await ensureOpenSession(db, t, r.guest_name, r.guest_phone);
+        }
+        if (r?.table_id && payload.status === 'cancelled') {
+          await db.from('dining_tables').update({ status: 'ready' }).eq('id', r.table_id);
+        }
+        return res.status(200).json({ ok: true });
+      }
+
+      // ---- CUSTOMER DIRECTORY ----
+      if (action === 'saveCustomer') {
+        const { data: cfg } = await db.from('restaurant_config').select('loyalty_tiers').eq('id', 1).single();
+        await upsertCustomer(db, payload.name, payload.phone, Number(payload.add_spend || 0), cfg?.loyalty_tiers || []);
+        return res.status(200).json({ ok: true });
+      }
+
+      // ---- TABLE TRANSFER & MERGE ----
+      if (action === 'transferTable') {
+        const { data: dest } = await db.from('dining_tables').select('*').eq('id', payload.to_table_id).single();
+        const destLabel = dest.display_name ? `${dest.name} (${dest.display_name})` : dest.name;
+        await db.from('orders').update({ table_id: dest.id, table_name: destLabel, table_zone: dest.zone || 'Main Hall' })
+          .eq('table_id', payload.from_table_id).in('status', ['new', 'prep', 'ready', 'served']);
+        return res.status(200).json({ ok: true });
+      }
+
+      // ---- KITCHEN PAUSE ----
       if (action === 'toggleKitchenPause') {
-        if (!isMgr) return res.status(403).json({ error: 'Manager or Admin required.' });
         await db.from('restaurant_config').update({
           kitchen_paused: Boolean(payload.paused),
           kitchen_pause_msg: cleanText(payload.message || 'Kitchen is temporarily paused.', 200)
         }).eq('id', 1);
-        await logAudit(user, 'kitchen_pause_toggle', { paused: payload.paused }, ip);
         return res.status(200).json({ ok: true });
       }
 
-      // ---- DRAG-AND-DROP REORDER (Categories & Dishes) ----
+      // ---- DRAG-AND-DROP REORDER ----
       if (action === 'reorder') {
         const tbl = payload.table === 'categories' ? 'categories' : 'menu_items';
         for (let i = 0; i < (payload.ids || []).length; i++) {
@@ -192,9 +338,7 @@ module.exports = async (req, res) => {
         return res.status(200).json({ ok: true });
       }
 
-      // ---- ADMIN / MANAGER MENU, TABLES, SERVICES ----
-      if (!isMgr) return res.status(403).json({ error: 'Manager or Admin permission required.' });
-
+      // ---- CATEGORIES & MENU ITEMS ----
       if (action === 'saveCategory') {
         const rec = {
           name: cleanText(payload.name, 60),
@@ -217,16 +361,14 @@ module.exports = async (req, res) => {
             db.from('restaurant_config').select('max_menu_items').eq('id', 1).single(),
             db.from('menu_items').select('*', { count: 'exact', head: true })
           ]);
-          if (count >= (cfg?.max_menu_items || 200)) {
-            return res.status(403).json({ error: `Menu limit reached (${cfg.max_menu_items} dishes).` });
-          }
+          if (count >= (cfg?.max_menu_items || 200)) return res.status(403).json({ error: `Menu limit reached (${cfg.max_menu_items} dishes).` });
         }
         const rec = {
           category_id: payload.category_id,
           name: cleanText(payload.name, 90),
           name_alt: cleanText(payload.name_alt, 90),
-          description: cleanText(payload.description, 220),
-          description_alt: cleanText(payload.description_alt, 220),
+          description: cleanText(payload.description, 260),
+          description_alt: cleanText(payload.description_alt, 260),
           translations: payload.translations && typeof payload.translations === 'object' ? payload.translations : {},
           price: Math.max(0, Number(payload.price) || 0),
           emoji: cleanText(payload.emoji || '🍛', 4),
@@ -261,7 +403,9 @@ module.exports = async (req, res) => {
           name: cleanText(payload.name, 20),
           display_name: cleanText(payload.display_name, 50),
           seats: Math.max(1, parseInt(payload.seats, 10) || 4),
-          zone: cleanText(payload.zone || 'Main Hall', 40)
+          zone: cleanText(payload.zone || 'Main Hall', 40),
+          custom_welcome: cleanText(payload.custom_welcome || '', 200),
+          status: 'ready'
         });
         return res.status(200).json({ ok: true });
       }
@@ -312,10 +456,27 @@ module.exports = async (req, res) => {
           banner_title: cleanText(payload.banner_title, 80),
           accent_color: cleanText(payload.accent_color || '#ff6b35', 16),
           currency: cleanText(payload.currency || '₹', 4),
-          second_lang_label: cleanText(payload.second_lang_label || 'हिंदी', 20),
+          voice_accent: cleanText(payload.voice_accent || 'en-IN', 16),
+          welcome_msg: cleanText(payload.welcome_msg || '', 240),
           show_request_bill_btn: Boolean(payload.show_request_bill_btn),
-          ...(payload.chef_can_reject !== undefined ? { chef_can_reject: Boolean(payload.chef_can_reject) } : {}),
           ...(Array.isArray(payload.languages) && payload.languages.length ? { languages: payload.languages } : {})
+        }).eq('id', 1);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (action === 'saveMailConfig') {
+        await db.from('restaurant_config').update({
+          mail_config: {
+            enabled: Boolean(payload.enabled),
+            provider: cleanText(payload.provider || 'webhook', 20),
+            endpoint_url: cleanText(payload.endpoint_url || '', 300),
+            api_key: cleanText(payload.api_key || '', 200),
+            owner_email: cleanText(payload.owner_email || '', 120),
+            report_day: cleanText(payload.report_day || 'Monday', 20),
+            include_sales: Boolean(payload.include_sales),
+            include_rejections: Boolean(payload.include_rejections),
+            include_feedback: Boolean(payload.include_feedback)
+          }
         }).eq('id', 1);
         return res.status(200).json({ ok: true });
       }
@@ -340,11 +501,11 @@ module.exports = async (req, res) => {
         if (count >= (cfg?.max_staff || 20)) return res.status(403).json({ error: `Staff limit reached (${cfg.max_staff}).` });
         const login_id = cleanText(payload.login_id, 100).toLowerCase();
         const password = String(payload.password || '');
-        if (!login_id || password.length < 4) return res.status(400).json({ error: 'Login ID and password (min 4 chars) required.' });
+        if (!login_id || password.length < 6) return res.status(400).json({ error: 'Login ID and password (min 6 characters) required.' });
         const allowedRoles = isSuper ? ['admin', 'manager', 'chef', 'waiter'] : ['manager', 'chef', 'waiter'];
         const role = allowedRoles.includes(payload.role) ? payload.role : 'waiter';
         const { error } = await db.rpc('upsert_staff_account', {
-          p_login_id: login_id, p_password: password, p_name: cleanText(payload.name, 60),
+          p_login_id: login_id, p_password: pepperPassword(password), p_name: cleanText(payload.name, 60),
           p_role: role, p_zone: cleanText(payload.assigned_zone || 'All', 40)
         });
         if (error) throw error;
@@ -359,7 +520,6 @@ module.exports = async (req, res) => {
         return res.status(200).json({ ok: true });
       }
 
-      // ---- SUPER ADMIN ONLY: SUBSCRIPTION & LIMITS ----
       if (action === 'saveSubscription') {
         if (!isSuper) return res.status(403).json({ error: 'Super Admin only.' });
         await db.from('restaurant_config').update({

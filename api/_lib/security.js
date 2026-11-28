@@ -17,6 +17,11 @@ function getJwtSecret() {
   return s;
 }
 
+function pepperPassword(pw) {
+  const pepper = process.env.PASSWORD_PEPPER || '';
+  return pepper ? `${pw}::${pepper}` : String(pw || '');
+}
+
 function getClientIp(req) {
   const xf = req.headers['x-forwarded-for'];
   return (Array.isArray(xf) ? xf[0] : (xf || '')).split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
@@ -35,23 +40,27 @@ function parseCookies(req) {
 function setAuthCookie(res, payload) {
   const token = jwt.sign(payload, getJwtSecret(), { expiresIn: '14h' });
   const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
-  res.setHeader('Set-Cookie', `ros_v4_token=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=50400${isProd ? '; Secure' : ''}`);
+  res.setHeader('Set-Cookie', `ros_v5_token=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=50400${isProd ? '; Secure' : ''}`);
   return token;
 }
 
 function clearAuthCookie(res) {
-  res.setHeader('Set-Cookie', 'ros_v4_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
+  res.setHeader('Set-Cookie', 'ros_v5_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
 }
 
 function verifyAuth(req) {
   const cookies = parseCookies(req);
-  if (!cookies.ros_v4_token) return null;
-  try { return jwt.verify(cookies.ros_v4_token, getJwtSecret()); }
+  if (!cookies.ros_v5_token) return null;
+  try { return jwt.verify(cookies.ros_v5_token, getJwtSecret()); }
   catch (e) { return null; }
 }
 
 function cleanText(str, maxLen = 200) {
   return String(str || '').replace(/[<>]/g, '').trim().slice(0, maxLen);
+}
+
+function cleanPhone(str) {
+  return String(str || '').replace(/[^0-9+]/g, '').slice(0, 16);
 }
 
 function haversineMeters(lat1, lon1, lat2, lon2) {
@@ -96,7 +105,76 @@ async function logAudit(actor, action, details, ip) {
   } catch (e) {}
 }
 
+function computeTier(spend, tiers) {
+  const list = Array.isArray(tiers) && tiers.length ? [...tiers].sort((a, b) => Number(b.min_spend || 0) - Number(a.min_spend || 0)) : [];
+  for (const t of list) {
+    if (Number(spend || 0) >= Number(t.min_spend || 0)) return t.name;
+  }
+  return 'Bronze';
+}
+
+async function upsertCustomer(db, name, phone, addSpend = 0, tiers = []) {
+  const p = cleanPhone(phone);
+  if (p.length < 7) return null;
+  const { data: existing } = await db.from('customers').select('*').eq('phone', p).maybeSingle();
+  if (existing) {
+    const newSpend = Number(existing.lifetime_spend || 0) + Number(addSpend || 0);
+    const tier = computeTier(newSpend, tiers);
+    const { data: upd } = await db.from('customers').update({
+      name: cleanText(name || existing.name, 60),
+      lifetime_spend: newSpend,
+      tier,
+      updated_at: new Date().toISOString()
+    }).eq('id', existing.id).select().single();
+    return upd;
+  }
+  const tier = computeTier(addSpend, tiers);
+  const { data: created } = await db.from('customers').insert({
+    name: cleanText(name || 'Guest', 60),
+    phone: p,
+    visits: 1,
+    lifetime_spend: Number(addSpend || 0),
+    tier
+  }).select().single();
+  return created;
+}
+
+async function ensureOpenSession(db, table, guestName = 'Guest', guestPhone = '', customerId = null) {
+  if (table.active_session_id) {
+    const { data: sess } = await db.from('table_sessions').select('*').eq('id', table.active_session_id).eq('status', 'open').maybeSingle();
+    if (sess) return sess;
+  }
+  const { data: created } = await db.from('table_sessions').insert({
+    table_id: table.id,
+    table_name: table.display_name ? `${table.name} (${table.display_name})` : table.name,
+    guest_name: cleanText(guestName || 'Guest', 60),
+    guest_phone: cleanPhone(guestPhone),
+    customer_id: customerId || null,
+    status: 'open'
+  }).select().single();
+  await db.from('dining_tables').update({ status: 'active', active_session_id: created.id }).eq('id', table.id);
+  return created;
+}
+
+async function recalcSessionTotal(db, sessionId) {
+  if (!sessionId) return null;
+  const [ordRes, pingRes] = await Promise.all([
+    db.from('orders').select('total,status').eq('session_id', sessionId).neq('status', 'rejected'),
+    db.from('service_pings').select('price').eq('session_id', sessionId)
+  ]);
+  const totalOrders = (ordRes.data || []).reduce((s, o) => s + Number(o.total || 0), 0);
+  const totalServices = (pingRes.data || []).reduce((s, p) => s + Number(p.price || 0), 0);
+  const grandTotal = totalOrders + totalServices;
+  const { data } = await db.from('table_sessions').update({
+    total_orders: totalOrders,
+    total_services: totalServices,
+    grand_total: grandTotal
+  }).eq('id', sessionId).select().single();
+  return data;
+}
+
 module.exports = {
-  getAdminDB, getClientIp, setAuthCookie, clearAuthCookie,
-  verifyAuth, cleanText, haversineMeters, checkRateLimit, logAudit
+  getAdminDB, pepperPassword, getClientIp, setAuthCookie, clearAuthCookie,
+  verifyAuth, cleanText, cleanPhone, haversineMeters, checkRateLimit, logAudit,
+  computeTier, upsertCustomer, ensureOpenSession, recalcSessionTotal
 };

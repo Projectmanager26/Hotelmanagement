@@ -1,11 +1,11 @@
-const { getAdminDB, getClientIp, cleanText, haversineMeters, checkRateLimit } = require('./_lib/security');
+const { getAdminDB, getClientIp, cleanText, cleanPhone, haversineMeters, checkRateLimit, upsertCustomer, ensureOpenSession, recalcSessionTotal } = require('./_lib/security');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
   try {
     const db = getAdminDB();
     const ip = getClientIp(req);
-    const { table_name, items, notes, lat, lng } = req.body || {};
+    const { table_name, items, notes, lat, lng, guest_name, guest_phone } = req.body || {};
 
     if (!Array.isArray(items) || !items.length || items.length > 40) {
       return res.status(400).json({ error: 'Your cart is empty or invalid.' });
@@ -29,17 +29,18 @@ module.exports = async (req, res) => {
     }
     if (!table) return res.status(404).json({ error: 'No tables configured in restaurant.' });
 
-    const rl = await checkRateLimit(`order:${table.id}:${ip}`, 3, 20);
+    // Strict per-table + IP rate limiting
+    const rl = await checkRateLimit(`order:${table.id}:${ip}`, 3, 25);
     if (!rl.allowed) return res.status(429).json({ error: `Please wait ${rl.retryAfter}s before sending another order.` });
 
-    // Server-side GPS geofencing with custom popup payload
+    // Server-side GPS geofencing
     if (cfg.geo_enabled) {
       if (typeof lat !== 'number' || typeof lng !== 'number') {
         return res.status(403).json({
           code: 'GEO_BLOCKED',
           error: 'Location access is required to order at this table.',
-          geo_block_title: cfg.geo_block_title || 'Location Required',
-          geo_block_msg: cfg.geo_block_msg || 'Please enable GPS location to order inside the restaurant.',
+          geo_block_title: cfg.geo_block_title,
+          geo_block_msg: cfg.geo_block_msg,
           geo_links: cfg.geo_links || []
         });
       }
@@ -50,8 +51,8 @@ module.exports = async (req, res) => {
           distance_m: Math.round(dist),
           radius_m: cfg.geo_radius_m,
           error: `You are ${Math.round(dist)}m away (allowed: ${cfg.geo_radius_m}m).`,
-          geo_block_title: cfg.geo_block_title || 'You Are Outside Our Dining Area',
-          geo_block_msg: cfg.geo_block_msg || 'Table ordering is only available inside the restaurant.',
+          geo_block_title: cfg.geo_block_title,
+          geo_block_msg: cfg.geo_block_msg,
           geo_links: cfg.geo_links || []
         });
       }
@@ -99,11 +100,18 @@ module.exports = async (req, res) => {
       }
     }
 
+    const gName = cleanText(guest_name || 'Guest', 60);
+    const gPhone = cleanPhone(guest_phone || '');
+    const customer = gPhone.length >= 7 ? await upsertCustomer(db, gName, gPhone, subtotal, cfg.loyalty_tiers) : null;
+    const session = await ensureOpenSession(db, table, gName, gPhone, customer?.id);
+
     const fullTableName = table.display_name ? `${table.name} (${table.display_name})` : table.name;
     const order_code = 'ORD-' + Math.floor(1000 + Math.random() * 9000);
+
     const [createdRes] = await Promise.all([
       db.from('orders').insert({
-        order_code, table_id: table.id, table_name: fullTableName, table_zone: table.zone || 'Main Hall',
+        order_code, session_id: session.id, table_id: table.id, table_name: fullTableName,
+        table_zone: table.zone || 'Main Hall', guest_name: gName, guest_phone: gPhone,
         items: verifiedItems, subtotal, total: subtotal, status: 'new',
         notes: cleanText(notes, 200), source: 'qr', target_prep_mins: maxPrep
       }).select().single(),
@@ -111,7 +119,13 @@ module.exports = async (req, res) => {
     ]);
 
     if (createdRes.error) throw createdRes.error;
-    return res.status(201).json({ order: createdRes.data });
+    const updatedSession = await recalcSessionTotal(db, session.id);
+
+    return res.status(201).json({
+      order: createdRes.data,
+      session: updatedSession,
+      customer
+    });
   } catch (e) {
     return res.status(500).json({ error: e.message });
   }

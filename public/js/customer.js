@@ -1,10 +1,14 @@
 /**
- * Restaurant OS Pro v4.2 — Ultra-Fast, Zero-Interruption Customer QR App
- * Fixes: Never interrupts typing/cart/modals during background sync; high-contrast Cart & Add-on modal with photos;
- * Custom Geofence Out-of-Area Popup with multiple links; Multi-language switcher; Paid Custom Services; Table Name.
+ * Restaurant OS Pro v5.0 — Ultra-Fast Full-Screen Customer QR App
+ * Features:
+ * - Immediate GPS Geofence Gate on QR Open (blocks menu with custom Admin msg & links)
+ * - Guest Name & Optional Phone prompt (No password login) + Loyalty Tier Badge + Custom Welcome Msg
+ * - Big Confirmation Popups for Orders (with Running Table Total) & Additional Services (with Qty + 60s Cooldown)
+ * - Dedicated View Bill tab + Advance Table Reservations + Lazy 3D Viewer + Zero-Interrupt Polling
  */
 window.CustomerApp = (function() {
-  const CACHE_KEY = 'ros_v42_menu_cache';
+  const CACHE_KEY = 'ros_v5_menu_cache';
+  const GUEST_KEY = 'ros_v5_guest';
   const cState = {
     tableName: '',
     data: null,
@@ -12,11 +16,16 @@ window.CustomerApp = (function() {
     filter: 'all',
     lang: 'en',
     cart: [],
-    view: 'menu',
+    view: 'menu', // menu | bill | services | reserve | feedback
     fbRating: 5,
     pollTimer: null,
+    cdTimer: null,
     modelViewerLoaded: false,
-    pendingNotes: ''
+    pendingNotes: '',
+    guest: (() => { try { return JSON.parse(localStorage.getItem(GUEST_KEY) || 'null'); } catch(e){ return null; } })(),
+    geoChecked: false,
+    geoBlockedPayload: null,
+    cooldowns: {} // key -> epoch ms when cooldown ends
   };
 
   function esc(s) {
@@ -39,6 +48,25 @@ window.CustomerApp = (function() {
     return obj.description || '';
   }
 
+  function haversineMeters(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const toRad = d => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function getGPS() {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) return resolve({});
+      navigator.geolocation.getCurrentPosition(
+        p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+        () => resolve({}),
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    });
+  }
+
   function isUserBusy() {
     const active = document.activeElement;
     if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return true;
@@ -56,6 +84,80 @@ window.CustomerApp = (function() {
     `;
   }
 
+  function renderGeoBlock(payload) {
+    const cfg = cState.data?.config || {};
+    const title = payload?.geo_block_title || cfg.geo_block_title || 'Outside Dining Area';
+    const msg = payload?.geo_block_msg || cfg.geo_block_msg || 'Table QR ordering is only available inside the restaurant.';
+    const links = Array.isArray(payload?.geo_links) && payload.geo_links.length ? payload.geo_links : (cfg.geo_links || []);
+    const distLine = payload?.distance_m ? `<div style="background:rgba(255,71,87,.16);color:#ff6b7a;padding:9px 12px;border-radius:10px;font-size:12.5px;font-weight:700;margin-bottom:14px">📍 You are ${payload.distance_m}m away (Allowed: ${payload.radius_m || cfg.geo_radius_m || 120}m)</div>` : '';
+
+    const screen = document.getElementById('phoneScreen');
+    if (!screen) return;
+    screen.innerHTML = `
+      <div style="height:100%;display:flex;align-items:center;justify-content:center;padding:24px;background:#0b0b0e;color:#fff;text-align:center">
+        <div class="geo-block-card">
+          <div style="font-size:44px;margin-bottom:10px">📍</div>
+          <h3 style="font-size:20px;font-weight:900;margin-bottom:8px">${esc(title)}</h3>
+          ${distLine}
+          <p style="font-size:13.5px;color:#b4b4c0;line-height:1.5;margin-bottom:18px">${esc(msg)}</p>
+          ${links.length ? `<div style="display:flex;flex-direction:column;gap:9px;margin-bottom:14px">
+            ${links.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-block" style="text-decoration:none">${esc(l.emoji || '🔗')} ${esc(l.label)}</a>`).join('')}
+          </div>` : ''}
+          <button class="btn btn-ghost btn-sm btn-block" onclick="CustomerApp.retryGeo()">🔄 Check My Location Again</button>
+        </div>
+      </div>
+    `;
+  }
+
+  async function enforceEntryGeofence() {
+    const cfg = cState.data?.config;
+    if (!cfg || !cfg.geo_enabled) { cState.geoBlockedPayload = null; return true; }
+    // Skip geofence block only when previewing from Admin console (not fullscreen QR)
+    if (!document.getElementById('customerApp')?.classList.contains('fullscreen-qr')) return true;
+
+    const gps = await getGPS();
+    if (typeof gps.lat !== 'number' || typeof gps.lng !== 'number') {
+      cState.geoBlockedPayload = {
+        geo_block_title: cfg.geo_block_title || 'Location Permission Required',
+        geo_block_msg: 'Please allow GPS location access to verify you are dining inside the restaurant.',
+        geo_links: cfg.geo_links || []
+      };
+      renderGeoBlock(cState.geoBlockedPayload);
+      return false;
+    }
+    const dist = haversineMeters(gps.lat, gps.lng, cfg.geo_lat, cfg.geo_lng);
+    if (dist > cfg.geo_radius_m) {
+      cState.geoBlockedPayload = {
+        distance_m: Math.round(dist),
+        radius_m: cfg.geo_radius_m,
+        geo_block_title: cfg.geo_block_title,
+        geo_block_msg: cfg.geo_block_msg,
+        geo_links: cfg.geo_links || []
+      };
+      renderGeoBlock(cState.geoBlockedPayload);
+      return false;
+    }
+    cState.geoBlockedPayload = null;
+    return true;
+  }
+
+  function promptGuestIdentity() {
+    if (cState.guest && cState.guest.name) return;
+    const cfg = cState.data?.config || {};
+    const tbl = cState.data?.table;
+    const welcome = tbl?.custom_welcome || cfg.welcome_msg || 'Welcome! Enter your name to start ordering.';
+    window.openModalPublic(
+      `Welcome to ${cfg.name || 'Our Restaurant'}`,
+      `Table ${tbl?.name || cState.tableName}`,
+      `
+        <div style="background:var(--accent-soft);border:1px solid var(--accent-glow);color:var(--accent);padding:10px 12px;border-radius:11px;font-size:12.5px;font-weight:600;margin-bottom:14px">${esc(welcome)}</div>
+        <div class="field"><label>Your Name *</label><input id="gIdName" placeholder="e.g. Rahul" autocomplete="name"></div>
+        <div class="field"><label>Phone Number (Optional — unlocks Loyalty Tiers & Advance Reservations)</label><input id="gIdPhone" type="tel" placeholder="e.g. 9876543210" autocomplete="tel"></div>
+      `,
+      `<button class="btn btn-primary btn-block" onclick="CustomerApp.saveGuestIdentity()">Continue to Menu →</button>`
+    );
+  }
+
   async function load(silent = false) {
     if (!silent && !cState.data) {
       try {
@@ -63,20 +165,26 @@ window.CustomerApp = (function() {
         if (cached && cached.config) {
           cState.data = cached;
           document.documentElement.style.setProperty('--accent', cached.config.accent_color || '#ff6b35');
-          render();
-        } else {
-          renderSkeleton();
-        }
+          if (!cached.config.geo_enabled) render();
+        } else renderSkeleton();
       } catch (e) { renderSkeleton(); }
     }
     try {
-      const fresh = await API.getPublicMenu(cState.tableName);
+      const fresh = await API.getPublicMenu(cState.tableName, cState.guest?.phone || '');
       cState.data = fresh;
       cState.tableName = fresh.table?.name || cState.tableName || 'T-01';
       document.documentElement.style.setProperty('--accent', fresh.config.accent_color || '#ff6b35');
       try { localStorage.setItem(CACHE_KEY, JSON.stringify(fresh)); } catch (e) {}
 
-      // CRITICAL FIX: Never wipe DOM while customer is typing, in cart, or in a modal!
+      if (!cState.geoChecked) {
+        cState.geoChecked = true;
+        const ok = await enforceEntryGeofence();
+        if (!ok) return;
+        render();
+        promptGuestIdentity();
+        return;
+      }
+      if (cState.geoBlockedPayload) return;
       if (silent && isUserBusy()) return;
       render();
     } catch (e) {
@@ -86,36 +194,22 @@ window.CustomerApp = (function() {
     }
   }
 
-  function showGeoBlockedPopup(payload) {
-    const title = payload?.geo_block_title || cState.data?.config?.geo_block_title || 'Outside Dining Area';
-    const msg = payload?.geo_block_msg || cState.data?.config?.geo_block_msg || 'Table ordering is only available inside the restaurant.';
-    const links = Array.isArray(payload?.geo_links) && payload.geo_links.length
-      ? payload.geo_links
-      : (cState.data?.config?.geo_links || []);
-    const distLine = payload?.distance_m ? `<div style="background:rgba(255,71,87,.14);color:var(--red);padding:8px 12px;border-radius:10px;font-size:12.5px;font-weight:700;margin-bottom:12px">📍 You are ${payload.distance_m}m away (Allowed radius: ${payload.radius_m || 120}m)</div>` : '';
-
-    window.openModalPublic(
-      `📍 ${title}`,
-      'Geofence Protection Active',
-      `
-        ${distLine}
-        <p style="font-size:13.5px;line-height:1.5;margin-bottom:14px">${esc(msg)}</p>
-        ${links.length ? `<div style="display:flex;flex-direction:column;gap:8px">
-          ${links.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-block" style="text-decoration:none">${esc(l.emoji || '🔗')} ${esc(l.label)}</a>`).join('')}
-        </div>` : ''}
-      `,
-      `<button class="btn btn-ghost" onclick="closeModal()">Close</button>`
-    );
+  function cooldownLeft(key) {
+    const end = cState.cooldowns[key] || 0;
+    return Math.max(0, Math.ceil((end - Date.now()) / 1000));
   }
 
   function render() {
+    if (cState.geoBlockedPayload) { renderGeoBlock(cState.geoBlockedPayload); return; }
     const d = cState.data; if (!d) return;
-    const { config, table, categories, menu_items, custom_services, table_orders, kitchen_load } = d;
+    const { config, table, session, customer, categories, menu_items, custom_services, table_orders, session_services, kitchen_load } = d;
     const screen = document.getElementById('phoneScreen');
+
     const langs = Array.isArray(config.languages) && config.languages.length
       ? config.languages
       : [{ code: 'en', label: 'English' }, { code: 'hi', label: config.second_lang_label || 'हिंदी' }];
     const tableDisplay = table ? (table.display_name ? `${table.name} · ${table.display_name}` : table.name) : (cState.tableName || '—');
+    const runningTotal = session ? Number(session.grand_total || 0) : table_orders.filter(o => o.status !== 'rejected').reduce((s, o) => s + Number(o.total || 0), 0);
 
     const hero = `
       <div class="cust-hero">
@@ -127,9 +221,9 @@ window.CustomerApp = (function() {
           </select>
         </div>
         <div class="meta">
-          Table <span class="pill">${esc(tableDisplay)}</span>
-          <span style="font-size:11px">⏱ ~${kitchen_load?.est_wait_mins || 15}m</span>
-          <button onclick="CustomerApp.ping('waiter','Call Waiter')" style="margin-left:auto;background:rgba(255,255,255,.25);color:#fff;padding:4px 10px;border-radius:20px;font-size:11px;font-weight:800">🔔 Waiter</button>
+          <span class="pill">Table ${esc(tableDisplay)}</span>
+          ${cState.guest?.name ? `<span class="tier-badge">👤 ${esc(cState.guest.name)}${customer?.tier ? ' · ' + esc(customer.tier) : ''}</span>` : ''}
+          <span style="font-size:11px;margin-left:auto">⏱ ~${kitchen_load?.est_wait_mins || 15}m</span>
         </div>
       </div>
     `;
@@ -137,65 +231,78 @@ window.CustomerApp = (function() {
     const nav = `
       <div class="cust-nav">
         <button class="${cState.view==='menu'?'active':''}" onclick="CustomerApp.setView('menu')"><span>🍽️</span>Menu</button>
-        <button class="${cState.view==='orders'?'active':''}" onclick="CustomerApp.setView('orders')"><span>🧾</span>Orders${table_orders.length?' ('+table_orders.length+')':''}</button>
+        <button class="${cState.view==='bill'?'active':''}" onclick="CustomerApp.setView('bill')"><span>🧾</span>Bill${runningTotal>0?' ('+money(runningTotal)+')':''}</button>
         <button class="${cState.view==='services'?'active':''}" onclick="CustomerApp.setView('services')"><span>🛎️</span>Services</button>
-        <button class="${cState.view==='feedback'?'active':''}" onclick="CustomerApp.setView('feedback')"><span>⭐</span>Feedback</button>
+        <button class="${cState.view==='reserve'?'active':''}" onclick="CustomerApp.setView('reserve')"><span>📅</span>Book</button>
+        <button class="${cState.view==='feedback'?'active':''}" onclick="CustomerApp.setView('feedback')"><span>⭐</span>Rate</button>
       </div>
     `;
 
-    if (cState.view === 'orders') {
+    // ---- VIEW BILL & ORDERS TAB ----
+    if (cState.view === 'bill') {
       screen.innerHTML = `${hero}
-        <div class="cust-body" style="padding-bottom:80px">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-            <b style="font-size:15px">Table ${esc(tableDisplay)} Orders</b>
+        <div class="cust-body" style="padding-bottom:84px;color:#1a1208">
+          <div style="background:var(--accent);color:#fff;border-radius:16px;padding:16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <div style="font-size:11px;opacity:.88;font-weight:700;text-transform:uppercase">Exact Running Table Bill</div>
+              <div style="font-size:26px;font-weight:900;letter-spacing:-.8px">${money(runningTotal)}</div>
+            </div>
+            ${config.show_request_bill_btn ? `<button onclick="CustomerApp.confirmService(null,'bill','Request Bill',0)" style="background:#fff;color:var(--accent);padding:8px 13px;border-radius:10px;font-weight:800;font-size:12px">💳 Request Bill</button>` : ''}
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <b style="font-size:14.5px">Table ${esc(tableDisplay)} Orders</b>
             <button class="btn btn-primary btn-xs" onclick="CustomerApp.setView('menu')">+ Order More</button>
           </div>
           ${table_orders.length ? table_orders.map(o => {
-            const stMap = {
-              new: ['Waiting for Chef', '#f59e0b'],
-              prep: ['Chef Accepted & Cooking', '#3b82f6'],
-              ready: ['Ready — Coming to Table', '#10b981'],
-              served: ['Served — Enjoy!', '#8b5cf6'],
-              rejected: ['Rejected by Kitchen', '#ef4444']
-            };
+            const stMap = { new:['Waiting for Chef','#f59e0b'], prep:['Cooking','#3b82f6'], ready:['Ready','#10b981'], served:['Served','#8b5cf6'], rejected:['Rejected','#ef4444'] };
             const [stLabel, stCol] = stMap[o.status] || [o.status, '#666'];
-            return `<div style="background:#fff;border:1px solid #ede5d8;border-radius:16px;padding:14px;margin-bottom:12px;color:#1a1208">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            return `<div style="background:#fff;border:1px solid #ede5d8;border-radius:14px;padding:13px;margin-bottom:10px">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
                 <b>${esc(o.order_code)}</b>
                 <span style="background:${stCol};color:#fff;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:800">${stLabel}</span>
               </div>
-              ${o.chef_message ? `<div style="background:#eff6ff;color:#1d4ed8;padding:8px 10px;border-radius:9px;font-size:12px;margin-bottom:8px">👨‍🍳 <b>Chef:</b> ${esc(o.chef_message)}</div>` : ''}
-              ${o.status === 'rejected' && o.rejected_reason ? `<div style="background:#fef2f2;color:#b91c1c;padding:8px 10px;border-radius:9px;font-size:12px;margin-bottom:8px">❌ <b>Reason:</b> ${esc(o.rejected_reason)}</div>` : ''}
-              ${(o.items || []).map(i => `<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;color:#5e503f">
-                <span>${esc(i.emoji || '🍽️')} ${esc(i.name)} ${i.variant?'('+esc(i.variant)+')':''} × ${i.qty}</span>
+              ${o.chef_message ? `<div style="background:#eff6ff;color:#1d4ed8;padding:7px 10px;border-radius:8px;font-size:12px;margin-bottom:6px">👨‍🍳 ${esc(o.chef_message)}</div>` : ''}
+              ${o.status==='rejected' && o.rejected_reason ? `<div style="background:#fef2f2;color:#b91c1c;padding:7px 10px;border-radius:8px;font-size:12px;margin-bottom:6px">❌ ${esc(o.rejected_reason)}</div>` : ''}
+              ${(o.items||[]).map(i => `<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;color:#5e503f">
+                <span>${esc(i.emoji||'🍽️')} ${esc(i.name)} ${i.variant?'('+esc(i.variant)+')':''} × ${i.qty}</span>
                 <b>${money(i.price * i.qty)}</b>
               </div>`).join('')}
-              <div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px dashed #ddd;font-weight:800">
-                <span>Total</span><span style="color:var(--accent)">${money(o.total)}</span>
+              <div style="display:flex;justify-content:space-between;margin-top:6px;padding-top:6px;border-top:1px dashed #ddd;font-weight:800;font-size:13px">
+                <span>Order Total</span><span style="color:var(--accent)">${money(o.total)}</span>
               </div>
             </div>`;
-          }).join('') : '<div style="text-align:center;padding:30px;color:#8c7d6b">No active orders yet.</div>'}
-          <div style="display:flex;gap:8px;margin-top:10px">
-            <button class="btn btn-primary btn-sm" style="flex:1" onclick="CustomerApp.setView('menu')">🍽️ + Order More</button>
-            ${config.show_request_bill_btn ? `<button class="btn btn-ghost btn-sm" style="flex:1;background:#fff;color:#1a1208;border:1px solid #ddd" onclick="CustomerApp.ping('bill','Request Bill')">💳 Request Bill</button>` : ''}
-          </div>
+          }).join('') : '<div style="text-align:center;padding:24px;color:#8c7d6b">No orders placed in this session yet.</div>'}
+
+          ${session_services?.length ? `<div style="background:#fff;border:1px solid #ede5d8;border-radius:14px;padding:13px;margin-top:10px">
+            <b style="font-size:13px;display:block;margin-bottom:6px">🛎️ Paid Additional Services</b>
+            ${session_services.map(s => `<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:3px 0"><span>${esc(s.label)}</span><b>${money(s.price)}</b></div>`).join('')}
+          </div>` : ''}
         </div>${nav}`;
       return;
     }
 
+    // ---- SERVICES TAB (With 60s Cooldown Timer + Qty Prompt) ----
     if (cState.view === 'services') {
+      const waiterLeft = cooldownLeft('waiter');
+      const billLeft = cooldownLeft('bill');
       screen.innerHTML = `${hero}
-        <div class="cust-body">
-          <b style="font-size:15px;display:block;margin-bottom:4px;color:#1a1208">Quick Table Services</b>
-          <p style="font-size:12px;color:#7a6c5d;margin-bottom:12px">Tap any service to alert your waiter (paid services show their charge)</p>
+        <div class="cust-body" style="color:#1a1208">
+          <b style="font-size:15px;display:block;margin-bottom:4px">Quick Table Services</b>
+          <p style="font-size:12px;color:#7a6c5d;margin-bottom:12px">Tap any service to select quantity & confirm (60s cooldown prevents duplicate requests)</p>
           <div class="svc-grid">
-            <button class="svc-btn" onclick="CustomerApp.ping('waiter','Call Waiter')">🔔 Call Waiter</button>
-            ${config.show_request_bill_btn ? `<button class="svc-btn" onclick="CustomerApp.ping('bill','Request Bill')">💳 Request Bill</button>` : ''}
+            <button class="svc-btn" ${waiterLeft?'disabled style="opacity:.55"':''} onclick="CustomerApp.confirmService(null,'waiter','Call Waiter',0)">
+              ${waiterLeft ? `⏳ Wait ${waiterLeft}s` : '🔔 Call Waiter'}
+            </button>
+            ${config.show_request_bill_btn ? `<button class="svc-btn" ${billLeft?'disabled style="opacity:.55"':''} onclick="CustomerApp.confirmService(null,'bill','Request Bill',0)">
+              ${billLeft ? `⏳ Wait ${billLeft}s` : '💳 Request Bill'}
+            </button>` : ''}
             ${custom_services.map(s => {
               const p = Number(s.price || 0);
-              return `<button class="svc-btn" style="flex-direction:column;gap:3px;padding:12px 8px" onclick="CustomerApp.tapService('${s.id}','${esc(s.label)}',${p})">
-                <span>${esc(s.emoji || '🛎️')} ${esc(s.label)}</span>
-                <small style="font-size:10.5px;color:${p>0?'var(--accent)':'#10b981'};font-weight:800">${p > 0 ? money(p) : 'Free'}</small>
+              const left = cooldownLeft(s.id);
+              return `<button class="svc-btn" ${left?'disabled style="opacity:.55;flex-direction:column;gap:3px"':'style="flex-direction:column;gap:3px;padding:12px 8px"'} onclick="CustomerApp.confirmService('${s.id}','custom','${esc(s.label)}',${p})">
+                <span>${esc(s.emoji||'🛎️')} ${esc(s.label)}</span>
+                <small style="font-size:10.5px;color:${left?'#666':p>0?'var(--accent)':'#10b981'};font-weight:800">${left ? `⏳ Wait ${left}s` : (p > 0 ? money(p)+' each' : 'Free')}</small>
               </button>`;
             }).join('')}
           </div>
@@ -203,6 +310,33 @@ window.CustomerApp = (function() {
       return;
     }
 
+    // ---- ADVANCE RESERVATION & LOYALTY TAB ----
+    if (cState.view === 'reserve') {
+      const tiers = config.loyalty_tiers || [];
+      screen.innerHTML = `${hero}
+        <div class="cust-body" style="color:#1a1208">
+          ${customer ? `<div style="background:linear-gradient(135deg,#1e1b4b,#312e81);color:#fff;border-radius:16px;padding:16px;margin-bottom:14px">
+            <div style="font-size:11px;opacity:.8;font-weight:700;text-transform:uppercase">Your Loyalty Status</div>
+            <div style="font-size:20px;font-weight:900;margin:2px 0">👑 ${esc(customer.tier)} Member</div>
+            <div style="font-size:12px;opacity:.9">Visits: ${customer.visits} · Lifetime Spend: ${money(customer.lifetime_spend)}</div>
+          </div>` : `<div style="background:#fff8ed;border:1px solid #fde68a;border-radius:14px;padding:12px;margin-bottom:14px;font-size:12px;color:#92400e">✨ Enter your phone number below to unlock <b>Loyalty Tiers</b> (${tiers.map(t=>t.name).join(' → ')}) and Advance Reservations!</div>`}
+
+          <div style="background:#fff;border:1px solid #ede5d8;border-radius:16px;padding:16px">
+            <h4 style="font-size:16px;font-weight:900;margin-bottom:10px">📅 Advance Table Reservation</h4>
+            <div class="field"><label style="color:#5e503f">Guest Name</label><input id="resName" value="${esc(cState.guest?.name || '')}" style="background:#faf7f2;color:#1a1208;border-color:#ddd"></div>
+            <div class="field"><label style="color:#5e503f">Phone Number</label><input id="resPhone" type="tel" value="${esc(cState.guest?.phone || '')}" style="background:#faf7f2;color:#1a1208;border-color:#ddd"></div>
+            <div class="form-row">
+              <div class="field"><label style="color:#5e503f">Guests</label><input id="resSize" type="number" value="2" min="1" max="20" style="background:#faf7f2;color:#1a1208;border-color:#ddd"></div>
+              <div class="field"><label style="color:#5e503f">Date & Time</label><input id="resTime" type="datetime-local" style="background:#faf7f2;color:#1a1208;border-color:#ddd"></div>
+            </div>
+            <div class="field"><label style="color:#5e503f">Special Request (Optional)</label><input id="resNote" placeholder="Birthday, Window seat..." style="background:#faf7f2;color:#1a1208;border-color:#ddd"></div>
+            <button id="resBtn" class="btn btn-primary btn-block" onclick="CustomerApp.submitReservation()">Book Table in Advance</button>
+          </div>
+        </div>${nav}`;
+      return;
+    }
+
+    // ---- FEEDBACK TAB ----
     if (cState.view === 'feedback') {
       screen.innerHTML = `${hero}
         <div class="cust-body">
@@ -219,9 +353,9 @@ window.CustomerApp = (function() {
       return;
     }
 
+    // ---- MENU TAB ----
     const activeCat = categories.find(c => c.id === cState.catId) || categories[0];
     cState.catId = activeCat?.id || null;
-
     let items = menu_items.filter(m => !activeCat || m.category_id === activeCat.id);
     if (cState.filter === 'veg') items = menu_items.filter(m => m.dietary === 'veg');
     if (cState.filter === 'nonveg') items = menu_items.filter(m => m.dietary === 'nonveg');
@@ -236,7 +370,7 @@ window.CustomerApp = (function() {
       ${hero}
       ${config.kitchen_paused ? `<div style="background:#fef2f2;color:#b91c1c;padding:9px 14px;font-size:12px;font-weight:700;text-align:center">⏸️ ${esc(config.kitchen_pause_msg)}</div>` : ''}
       <div class="cat-scroll">
-        ${categories.map(c => `<button class="cat-pill ${c.id===activeCat?.id && cState.filter==='all'?'active':''}" onclick="CustomerApp.selectCat('${c.id}')">${esc(c.emoji || '🍽️')} ${esc(tName(c))}</button>`).join('')}
+        ${categories.map(c => `<button class="cat-pill ${c.id===activeCat?.id && cState.filter==='all'?'active':''}" onclick="CustomerApp.selectCat('${c.id}')">${esc(c.emoji||'🍽️')} ${esc(tName(c))}</button>`).join('')}
       </div>
       <div class="filter-bar">
         ${[['all','All'],['veg','🟢 Veg'],['jain','🟡 Jain'],['nonveg','🔴 Non-Veg'],['special','⭐ Specials'],['spicy','🌶️ Spicy']].map(([k,l]) => `
@@ -251,7 +385,7 @@ window.CustomerApp = (function() {
         ${items.map(m => {
           const qtyInCart = cState.cart.filter(l => l.id === m.id).reduce((s, l) => s + l.qty, 0);
           return `<div class="menu-item-c" onclick="CustomerApp.tapDish('${m.id}')">
-            <div class="mi-emoji">${m.photo_path ? `<img src="${esc(m.photo_path)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:12px">` : esc(m.emoji || '🍛')}</div>
+            <div class="mi-emoji">${m.photo_path ? `<img src="${esc(m.photo_path)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:12px">` : esc(m.emoji||'🍛')}</div>
             <div style="flex:1;min-width:0;color:#1a1208">
               <div style="font-weight:800;font-size:13.5px;display:flex;align-items:center;gap:5px">
                 <span class="veg-dot ${esc(m.dietary)}"></span>
@@ -259,8 +393,8 @@ window.CustomerApp = (function() {
                 ${m.is_spicy?'<span>🌶️</span>':''}
                 ${m.is_special?'<span style="font-size:10px;background:#fef3c7;color:#b45309;padding:1px 5px;border-radius:5px">★</span>':''}
               </div>
-              <div style="font-size:11px;color:#7a6c5d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(tDesc(m))}</div>
-              <div style="display:flex;align-items:center;gap:7px;margin-top:3px;flex-wrap:wrap">
+              <div style="font-size:11.5px;color:#7a6c5d;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(tDesc(m))}</div>
+              <div style="display:flex;align-items:center;gap:7px;margin-top:4px;flex-wrap:wrap">
                 <b style="color:var(--accent);font-size:13.5px">${money(m.price)}</b>
                 ${m.stock_count !== null && m.stock_count <= 5 ? `<span style="font-size:10px;background:#fee2e2;color:#b91c1c;padding:1px 6px;border-radius:5px;font-weight:700">Only ${m.stock_count} left</span>` : ''}
                 ${m.model_3d_path ? `<button onclick="event.stopPropagation();CustomerApp.view3D('${esc(m.model_3d_path)}','${esc(tName(m))}')" style="font-size:10.5px;background:#eef2ff;color:#4338ca;padding:2px 7px;border-radius:6px;font-weight:800">🧊 View 3D</button>` : ''}
@@ -292,16 +426,14 @@ window.CustomerApp = (function() {
       const m = cState.data.menu_items.find(x => x.id === l.id);
       (m?.upsell_ids || []).forEach(uid => upsellIds.add(uid));
     });
-    const upsells = [...upsellIds]
-      .filter(uid => !cState.cart.some(l => l.id === uid))
-      .map(uid => cState.data.menu_items.find(x => x.id === uid))
-      .filter(Boolean).slice(0, 3);
+    const upsells = [...upsellIds].filter(uid => !cState.cart.some(l => l.id === uid))
+      .map(uid => cState.data.menu_items.find(x => x.id === uid)).filter(Boolean).slice(0, 3);
 
     document.getElementById('custCartBody').innerHTML = `
       ${cState.cart.map((l, idx) => `
         <div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #f2ebe1;color:#1a1208">
           <div style="width:42px;height:42px;border-radius:10px;background:#fff4e6;display:grid;place-items:center;font-size:22px;overflow:hidden;flex:none">
-            ${l.photo_path ? `<img src="${esc(l.photo_path)}" style="width:100%;height:100%;object-fit:cover">` : esc(l.emoji || '🍛')}
+            ${l.photo_path ? `<img src="${esc(l.photo_path)}" style="width:100%;height:100%;object-fit:cover">` : esc(l.emoji||'🍛')}
           </div>
           <div style="flex:1;min-width:0">
             <b style="font-size:13.5px;display:block;color:#1a1208">${esc(l.name)} ${l.variant?'('+esc(l.variant)+')':''}</b>
@@ -316,24 +448,17 @@ window.CustomerApp = (function() {
       ${upsells.length ? `<div style="margin-top:12px;background:#fff8ed;border:1px solid #fde68a;border-radius:12px;padding:10px;color:#1a1208">
         <div style="font-size:11px;font-weight:800;color:#b45309;margin-bottom:6px">✨ PAIRS WELL WITH</div>
         ${upsells.map(u => `<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;font-size:12.5px">
-          <span style="display:flex;align-items:center;gap:6px">${u.photo_path?`<img src="${esc(u.photo_path)}" style="width:24px;height:24px;border-radius:6px;object-fit:cover">`:esc(u.emoji || '🍽️')} <span>${esc(tName(u))} · <b>${money(u.price)}</b></span></span>
+          <span>${esc(u.emoji||'🍽️')} ${esc(tName(u))} · <b>${money(u.price)}</b></span>
           <button class="btn btn-primary btn-xs" onclick="CustomerApp.quickAdd('${u.id}')">+ Add</button>
         </div>`).join('')}
       </div>` : ''}
     `;
 
     document.getElementById('custCartFoot').innerHTML = `
-      <div style="display:flex;justify-content:space-between;font-weight:900;font-size:16px;margin-bottom:10px;color:#1a1208"><span>Total</span><span style="color:var(--accent)">${money(sub)}</span></div>
+      <div style="display:flex;justify-content:space-between;font-weight:900;font-size:16px;margin-bottom:10px;color:#1a1208"><span>Cart Total</span><span style="color:var(--accent)">${money(sub)}</span></div>
       <input id="custNotes" value="${esc(cState.pendingNotes)}" oninput="CustomerApp.setNotes(this.value)" placeholder="Cooking notes (optional)..." style="width:100%;padding:10px;border:1px solid #d6cdc0;border-radius:10px;margin-bottom:10px;background:#faf7f2;color:#1a1208">
       <button class="btn btn-primary btn-block" onclick="CustomerApp.openConfirmOrder()">Review & Confirm Order →</button>
     `;
-  }
-
-  function getGPS() {
-    return new Promise((resolve) => {
-      if (!navigator.geolocation) return resolve({});
-      navigator.geolocation.getCurrentPosition(p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }), () => resolve({}), { enableHighAccuracy: true, timeout: 7000 });
-    });
   }
 
   function ensureModelViewer() {
@@ -349,13 +474,29 @@ window.CustomerApp = (function() {
     open(table) {
       cState.tableName = table || '';
       cState.view = 'menu';
+      cState.geoChecked = false;
       load(false);
       clearInterval(cState.pollTimer);
-      cState.pollTimer = setInterval(() => {
-        if (document.visibilityState === 'visible') load(true);
-      }, 8000);
+      clearInterval(cState.cdTimer);
+      cState.pollTimer = setInterval(() => { if (document.visibilityState === 'visible') load(true); }, 8000);
+      cState.cdTimer = setInterval(() => {
+        if (cState.view === 'services' && !isUserBusy()) {
+          const anyActive = Object.values(cState.cooldowns).some(t => t > Date.now());
+          if (anyActive) render();
+        }
+      }, 1000);
     },
-    stop() { clearInterval(cState.pollTimer); },
+    stop() { clearInterval(cState.pollTimer); clearInterval(cState.cdTimer); },
+    async retryGeo() { cState.geoChecked = false; const ok = await enforceEntryGeofence(); if (ok) { render(); promptGuestIdentity(); } },
+    saveGuestIdentity() {
+      const name = (document.getElementById('gIdName')?.value || '').trim();
+      const phone = (document.getElementById('gIdPhone')?.value || '').trim();
+      if (!name) return window.showToast('Please enter your name');
+      cState.guest = { name, phone };
+      try { localStorage.setItem(GUEST_KEY, JSON.stringify(cState.guest)); } catch (e) {}
+      closeModal();
+      load(true);
+    },
     setView(v) { cState.view = v; render(); },
     selectCat(id) { cState.catId = id; cState.filter = 'all'; render(); },
     setFilter(f) { cState.filter = f; render(); },
@@ -377,19 +518,19 @@ window.CustomerApp = (function() {
       window.openModalPublic(tName(m), `Customize your dish · Base ${money(m.price)}`, `
         <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:10px;background:var(--surface-2);border-radius:12px">
           <div style="width:52px;height:52px;border-radius:10px;background:var(--surface);display:grid;place-items:center;font-size:26px;overflow:hidden;flex:none">
-            ${m.photo_path ? `<img src="${esc(m.photo_path)}" style="width:100%;height:100%;object-fit:cover">` : esc(m.emoji || '🍛')}
+            ${m.photo_path ? `<img src="${esc(m.photo_path)}" style="width:100%;height:100%;object-fit:cover">` : esc(m.emoji||'🍛')}
           </div>
           <div><b style="font-size:14px">${esc(tName(m))}</b><div class="cell-sub">${esc(tDesc(m))}</div></div>
         </div>
         ${m.variants?.length ? `<div class="field"><label>Choose Variant</label>
-          ${m.variants.map((v, i) => `<label style="display:flex;align-items:center;gap:8px;padding:9px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:9px;margin-bottom:6px;cursor:pointer">
+          ${m.variants.map((v, i) => `<label class="opt-row">
             <input type="radio" name="cvVar" value="${esc(v.name)}" data-delta="${v.price_delta||0}" ${i===0?'checked':''}>
-            <span style="flex:1;font-weight:600">${esc(v.name)}</span><b style="color:var(--accent)">${v.price_delta>0?'+'+money(v.price_delta):'Included'}</b>
+            <span>${esc(v.name)}</span><b>${v.price_delta>0?'+'+money(v.price_delta):'Included'}</b>
           </label>`).join('')}</div>` : ''}
         ${m.addons?.length ? `<div class="field"><label>Optional Paid Add-ons</label>
-          ${m.addons.map(a => `<label style="display:flex;align-items:center;gap:8px;padding:9px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:9px;margin-bottom:6px;cursor:pointer">
+          ${m.addons.map(a => `<label class="opt-row">
             <input type="checkbox" class="cvAdd" value="${esc(a.name)}" data-price="${a.price||0}">
-            <span style="flex:1;font-weight:600">${esc(a.name)}</span><b style="color:var(--accent)">+${money(a.price)}</b>
+            <span>${esc(a.name)}</span><b>+${money(a.price)}</b>
           </label>`).join('')}</div>` : ''}
       `, `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
           <button class="btn btn-primary" onclick="CustomerApp.confirmCustom('${m.id}')">Add to Cart</button>`);
@@ -415,8 +556,7 @@ window.CustomerApp = (function() {
       const ex = cState.cart.find(l => l.key === key);
       if (ex) ex.qty++;
       else cState.cart.push({ key, id: m.id, name: tName(m), emoji: m.emoji, photo_path: m.photo_path || '', variant: '', addons: [], price: Number(m.price), qty: 1 });
-      const wasCartOpen = document.getElementById('custCartDrawer')?.classList.contains('open');
-      if (wasCartOpen) renderCart();
+      if (document.getElementById('custCartDrawer')?.classList.contains('open')) renderCart();
       else render();
     },
     openCart() { document.getElementById('custCartDrawer')?.classList.add('open'); renderCart(); },
@@ -424,25 +564,31 @@ window.CustomerApp = (function() {
     qty(idx, d) {
       cState.cart[idx].qty += d;
       if (cState.cart[idx].qty <= 0) cState.cart.splice(idx, 1);
-      if (!cState.cart.length) { this.closeCart(); } else { renderCart(); }
+      if (!cState.cart.length) this.closeCart(); else renderCart();
     },
     openConfirmOrder() {
       const notesEl = document.getElementById('custNotes');
       if (notesEl) cState.pendingNotes = notesEl.value;
       const sub = cState.cart.reduce((s, l) => s + l.price * l.qty, 0);
+      const prevTotal = Number(cState.data?.session?.grand_total || 0);
+      const newTableTotal = prevTotal + sub;
       const t = cState.data?.table;
       const tLabel = t ? (t.display_name ? `${t.name} (${t.display_name})` : t.name) : cState.tableName;
+
       window.openModalPublic(
-        'Confirm Your Order',
-        `Table ${tLabel} · Sending directly to Kitchen`,
+        '🔔 Confirm Your Order',
+        `Table ${tLabel} · Guest: ${cState.guest?.name || 'Guest'}`,
         `
-          <div style="background:var(--surface-2);border-radius:12px;padding:12px;margin-bottom:12px">
-            ${cState.cart.map(l => `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:13px">
-              <span><b>${l.qty}×</b> ${esc(l.emoji || '🍛')} ${esc(l.name)} ${l.variant?'('+esc(l.variant)+')':''}</span>
+          <div style="background:var(--surface-2);border-radius:14px;padding:14px;margin-bottom:12px">
+            ${cState.cart.map(l => `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:13.5px">
+              <span><b>${l.qty}×</b> ${esc(l.emoji||'🍛')} ${esc(l.name)} ${l.variant?'('+esc(l.variant)+')':''}</span>
               <b>${money(l.price * l.qty)}</b>
             </div>`).join('')}
-            <div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-weight:900;font-size:15px">
-              <span>Total</span><span style="color:var(--accent)">${money(sub)}</span>
+            <div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-weight:800;font-size:14px">
+              <span>This Order</span><span>${money(sub)}</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;margin-top:6px;font-weight:900;font-size:16px;color:var(--accent)">
+              <span>New Cumulative Table Total</span><span>${money(newTableTotal)}</span>
             </div>
           </div>
           ${cState.pendingNotes ? `<div class="cell-sub" style="margin-bottom:8px">📝 Note: ${esc(cState.pendingNotes)}</div>` : ''}
@@ -458,11 +604,13 @@ window.CustomerApp = (function() {
       const btn = document.getElementById('placeOrdBtn');
       const errEl = document.getElementById('confirmErr');
       if (errEl) errEl.style.display = 'none';
-      if (btn) { btn.disabled = true; btn.textContent = 'Verifying location & sending...'; }
+      if (btn) { btn.disabled = true; btn.textContent = 'Sending to Kitchen...'; }
       try {
         const gps = cState.data.config.geo_enabled ? await getGPS() : {};
-        await API.placeOrder({
+        const res = await API.placeOrder({
           table_name: cState.tableName,
+          guest_name: cState.guest?.name || 'Guest',
+          guest_phone: cState.guest?.phone || '',
           items: cState.cart.map(i => ({ id: i.id, qty: i.qty, variant: i.variant, addons: i.addons })),
           notes: cState.pendingNotes,
           lat: gps.lat, lng: gps.lng
@@ -471,14 +619,16 @@ window.CustomerApp = (function() {
         cState.pendingNotes = '';
         closeModal();
         document.getElementById('custCartDrawer')?.classList.remove('open');
-        cState.view = 'orders';
-        window.showToast('✅ Order sent to kitchen!');
+        cState.view = 'bill';
+        const gTotal = res.session ? money(res.session.grand_total) : '';
+        window.showToast(`✅ Order sent! Table Total: ${gTotal}`);
         await load(true);
         render();
       } catch (e) {
         if (e.payload && e.payload.code === 'GEO_BLOCKED') {
           closeModal();
-          showGeoBlockedPopup(e.payload);
+          cState.geoBlockedPayload = e.payload;
+          renderGeoBlock(e.payload);
           return;
         }
         if (errEl) { errEl.textContent = '⚠️ ' + e.message; errEl.style.display = 'block'; }
@@ -486,25 +636,84 @@ window.CustomerApp = (function() {
         if (btn) { btn.disabled = false; btn.textContent = '✅ Confirm & Send Order'; }
       }
     },
-    tapService(id, label, price) {
-      if (price > 0) {
-        window.openModalPublic('Confirm Paid Service', `${label} · Charge: ${money(price)}`,
-          `<p style="font-size:13.5px">This additional service has a charge of <b>${money(price)}</b>. Send request to your waiter?</p>`,
-          `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="closeModal();CustomerApp.ping('custom','${esc(label)}','${id}')">Confirm (${money(price)})</button>`
-        );
-      } else {
-        this.ping('custom', label, id);
+    // Big Confirmation Popup for Services (with Quantity + 60s Cooldown)
+    confirmService(serviceId, pingType, label, unitPrice) {
+      const key = serviceId || pingType;
+      const left = cooldownLeft(key);
+      if (left > 0) return window.showToast(`Please wait ${left}s before requesting again.`);
+      const askQty = pingType === 'custom';
+      window.openModalPublic(
+        `🛎️ Confirm Request: ${label}`,
+        unitPrice > 0 ? `Charge: ${money(unitPrice)} per unit` : 'Complimentary Table Service',
+        `
+          ${askQty ? `<div class="field"><label>Select Quantity</label>
+            <div style="display:flex;align-items:center;gap:12px">
+              <button class="btn btn-ghost" onclick="const el=document.getElementById('svcQty');el.value=Math.max(1,Number(el.value)-1);CustomerApp.updateSvcTotal(${unitPrice})">−</button>
+              <input id="svcQty" type="number" value="1" min="1" max="20" style="text-align:center;font-weight:900;font-size:18px;max-width:90px" oninput="CustomerApp.updateSvcTotal(${unitPrice})">
+              <button class="btn btn-ghost" onclick="const el=document.getElementById('svcQty');el.value=Math.min(20,Number(el.value)+1);CustomerApp.updateSvcTotal(${unitPrice})">+</button>
+            </div>
+          </div>` : `<input type="hidden" id="svcQty" value="1">`}
+          <div id="svcTotalBox" style="background:var(--surface-2);padding:12px;border-radius:11px;font-size:14px;font-weight:800;margin-top:8px">
+            ${unitPrice > 0 ? `Total Charge: <span style="color:var(--accent)">${money(unitPrice)}</span>` : `Sending <b>${esc(label)}</b> to your waiter.`}
+          </div>
+        `,
+        `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+         <button id="svcSendBtn" class="btn btn-primary" onclick="CustomerApp.sendService('${serviceId||''}','${pingType}','${esc(label)}')">✅ Confirm & Send</button>`
+      );
+    },
+    updateSvcTotal(unitPrice) {
+      const q = Math.max(1, parseInt(document.getElementById('svcQty')?.value, 10) || 1);
+      const box = document.getElementById('svcTotalBox');
+      if (box && unitPrice > 0) box.innerHTML = `Total Charge (${q}×): <span style="color:var(--accent)">${money(unitPrice * q)}</span>`;
+    },
+    async sendService(serviceId, pingType, label) {
+      const btn = document.getElementById('svcSendBtn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+      const qty = Math.max(1, parseInt(document.getElementById('svcQty')?.value, 10) || 1);
+      const key = serviceId || pingType;
+      try {
+        await API.sendPing({
+          table_name: cState.tableName, ping_type: pingType, label,
+          service_id: serviceId || null, qty, guest_name: cState.guest?.name || 'Guest'
+        });
+        cState.cooldowns[key] = Date.now() + 60000;
+        closeModal();
+        window.showToast(`✅ ${qty > 1 ? qty + '× ' : ''}${label} sent! (60s cooldown active)`);
+        load(true);
+        render();
+      } catch (e) {
+        if (e.payload?.retryAfter) cState.cooldowns[key] = Date.now() + (e.payload.retryAfter * 1000);
+        window.showToast(e.message);
+        closeModal();
+        render();
       }
     },
-    async ping(type, label, serviceId = null) {
+    async submitReservation() {
+      const btn = document.getElementById('resBtn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Booking...'; }
       try {
-        await API.sendPing({ table_name: cState.tableName, ping_type: type, label, service_id: serviceId });
-        window.showToast(`✅ ${label} sent!`);
-      } catch (e) { window.showToast(e.message); }
+        const name = document.getElementById('resName')?.value || '';
+        const phone = document.getElementById('resPhone')?.value || '';
+        const party_size = document.getElementById('resSize')?.value || 2;
+        const reserved_for = document.getElementById('resTime')?.value || '';
+        const notes = document.getElementById('resNote')?.value || '';
+        await API.reserveTable({ guest_name: name, guest_phone: phone, party_size, reserved_for, notes });
+        cState.guest = { name, phone };
+        try { localStorage.setItem(GUEST_KEY, JSON.stringify(cState.guest)); } catch(e){}
+        window.showToast('✅ Reservation submitted! You are now enrolled in Loyalty Tiers.');
+        cState.view = 'menu';
+        load(true);
+      } catch (e) {
+        window.showToast(e.message);
+        if (btn) { btn.disabled = false; btn.textContent = 'Book Table in Advance'; }
+      }
     },
     async submitFeedback() {
       try {
-        await API.sendFeedback({ table_name: cState.tableName, rating: cState.fbRating, message: document.getElementById('custFbMsg')?.value || '' });
+        await API.sendFeedback({
+          table_name: cState.tableName, guest_name: cState.guest?.name || 'Guest',
+          rating: cState.fbRating, message: document.getElementById('custFbMsg')?.value || ''
+        });
         window.showToast('⭐ Thank you for your feedback!');
         cState.view = 'menu'; render();
       } catch (e) { window.showToast(e.message); }

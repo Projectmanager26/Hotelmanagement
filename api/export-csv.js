@@ -20,11 +20,12 @@ module.exports = async (req, res) => {
     }
     const db = getAdminDB();
     const table = String(req.query.table || 'orders').toLowerCase();
-    const allowed = ['orders', 'menu_items', 'staff_users', 'dining_tables', 'customer_feedback', 'service_pings', 'audit_logs'];
+    const allowed = ['orders', 'table_sessions', 'customers', 'reservations', 'inventory_items', 'menu_items', 'staff_users', 'dining_tables', 'customer_feedback', 'service_pings', 'audit_logs'];
     if (!allowed.includes(table)) return res.status(400).json({ error: 'Invalid table.' });
 
     const cols = table === 'staff_users' ? 'id,login_id,name,role,assigned_zone,on_duty,active,created_at' : '*';
-    const { data, error } = await db.from(table).select(cols).order('created_at', { ascending: false }).limit(5000);
+    const orderCol = table === 'table_sessions' ? 'opened_at' : table === 'inventory_items' ? 'updated_at' : 'created_at';
+    const { data, error } = await db.from(table).select(cols).order(orderCol, { ascending: false }).limit(5000);
     if (error) throw error;
 
     await logAudit(user, 'csv_export', { table, count: (data || []).length }, getClientIp(req));

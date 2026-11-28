@@ -408,3 +408,58 @@ tbody tr:hover{background:var(--surface-2)}
 .menu-item-c:active{transform:scale(.985)}
 .skel-card{height:76px;border-radius:16px;background:linear-gradient(90deg,#efe9df 25%,#f7f3ec 50%,#efe9df 75%);background-size:200% 100%;animation:shimmer 1.2s infinite;margin-bottom:10px}
 @keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+
+/* ============ v5.0 UX & VISUAL POLISH ============ */
+/* CRITICAL FIX: Never stretch radio buttons or checkboxes to 100% width! */
+input[type="radio"], input[type="checkbox"] {
+  width: 18px !important;
+  height: 18px !important;
+  flex: none !important;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.opt-row{
+  display:flex;align-items:center;gap:12px;padding:11px 13px;
+  background:var(--surface-2);border:1px solid var(--border);border-radius:11px;
+  margin-bottom:7px;cursor:pointer;transition:.14s;
+}
+.opt-row:hover{border-color:var(--accent)}
+.opt-row span{flex:1;font-weight:600;font-size:13.5px;text-align:left}
+.opt-row b{color:var(--accent);font-size:13px;white-space:nowrap}
+
+/* Interactive Floor Plan Matrix */
+.matrix-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+.mx-card{
+  background:var(--surface);border:2px solid var(--border);border-radius:16px;
+  padding:16px;display:flex;flex-direction:column;gap:10px;transition:.18s;position:relative;
+}
+.mx-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-soft)}
+.mx-ready{border-color:rgba(0,217,126,.45);background:linear-gradient(160deg,rgba(0,217,126,.06),var(--surface))}
+.mx-active{border-color:rgba(255,107,53,.65);background:linear-gradient(160deg,rgba(255,107,53,.09),var(--surface))}
+.mx-reserved{border-color:rgba(77,159,255,.55);background:linear-gradient(160deg,rgba(77,159,255,.08),var(--surface))}
+.mx-cleaning{border-color:rgba(245,158,11,.6);background:linear-gradient(160deg,rgba(245,158,11,.08),var(--surface))}
+.mx-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.mx-name{font-size:19px;font-weight:900;letter-spacing:-.5px;line-height:1.1}
+.mx-bill{font-size:18px;font-weight:900;color:var(--accent);font-variant-numeric:tabular-nums}
+
+/* Weekly Trends Bar Chart */
+.trend-bars{display:grid;grid-template-columns:repeat(7,1fr);gap:10px;align-items:end;height:160px;padding-top:16px}
+.trend-col{display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end}
+.trend-bar{width:100%;max-width:38px;border-radius:8px 8px 4px 4px;background:linear-gradient(180deg,var(--accent),rgba(255,107,53,.35));min-height:6px;transition:.3s}
+.trend-lbl{font-size:11px;font-weight:700;color:var(--text-3)}
+.trend-val{font-size:10.5px;font-weight:800;color:var(--text-2)}
+
+/* Big Confirmation Modal */
+.modal{max-width:520px;box-shadow:0 28px 90px rgba(0,0,0,.78)}
+.geo-block-screen{
+  position:fixed;inset:0;z-index:260;background:#0a0a0c;color:#fff;
+  display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;
+}
+.geo-block-card{
+  background:#141418;border:1px solid #2b2b34;border-radius:22px;padding:28px;
+  width:100%;max-width:420px;box-shadow:0 24px 80px rgba(0,0,0,.8);
+}
+.tier-badge{
+  display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:20px;
+  font-size:10.5px;font-weight:800;background:rgba(255,255,255,.22);color:#fff;
+}

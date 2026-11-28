@@ -1,21 +1,19 @@
 const { createClient } = require('@supabase/supabase-js');
 const jwt = require('jsonwebtoken');
 
-let _adminClient = null;
+let _admin = null;
 function getAdminDB() {
-  if (_adminClient) return _adminClient;
+  if (_admin) return _admin;
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) {
-    throw new Error('Server misconfigured: Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
-  }
-  _adminClient = createClient(url, key, { auth: { persistSession: false } });
-  return _adminClient;
+  if (!url || !key) throw new Error('Server misconfigured: Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
+  _admin = createClient(url, key, { auth: { persistSession: false } });
+  return _admin;
 }
 
 function getJwtSecret() {
   const s = process.env.JWT_SECRET;
-  if (!s || s.length < 16) throw new Error('Server misconfigured: JWT_SECRET must be at least 16 chars');
+  if (!s || s.length < 16) throw new Error('Server misconfigured: JWT_SECRET must be at least 16 characters');
   return s;
 }
 
@@ -35,25 +33,21 @@ function parseCookies(req) {
 }
 
 function setAuthCookie(res, payload) {
-  const token = jwt.sign(payload, getJwtSecret(), { expiresIn: '12h' });
+  const token = jwt.sign(payload, getJwtSecret(), { expiresIn: '14h' });
   const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
-  res.setHeader('Set-Cookie', `ros_token=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200${isProd ? '; Secure' : ''}`);
+  res.setHeader('Set-Cookie', `ros_v4_token=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=50400${isProd ? '; Secure' : ''}`);
   return token;
 }
 
 function clearAuthCookie(res) {
-  res.setHeader('Set-Cookie', 'ros_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
+  res.setHeader('Set-Cookie', 'ros_v4_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
 }
 
 function verifyAuth(req) {
   const cookies = parseCookies(req);
-  const token = cookies.ros_token;
-  if (!token) return null;
-  try {
-    return jwt.verify(token, getJwtSecret());
-  } catch (e) {
-    return null;
-  }
+  if (!cookies.ros_v4_token) return null;
+  try { return jwt.verify(cookies.ros_v4_token, getJwtSecret()); }
+  catch (e) { return null; }
 }
 
 function cleanText(str, maxLen = 200) {
@@ -89,20 +83,17 @@ async function checkRateLimit(key, maxHits, windowSec) {
   return { allowed: true };
 }
 
-async function logAudit(shopId, actor, action, details, ip) {
+async function logAudit(actor, action, details, ip) {
   try {
-    const db = getAdminDB();
-    await db.from('audit_logs').insert({
-      shop_id: shopId || null,
+    await getAdminDB().from('audit_logs').insert({
       actor_id: actor?.id || null,
+      actor_name: actor?.name || 'Guest',
       actor_role: actor?.role || 'public',
       action,
       details: details || {},
       ip_address: ip || ''
     });
-  } catch (e) {
-    console.warn('Audit log failed:', e.message);
-  }
+  } catch (e) {}
 }
 
 module.exports = {

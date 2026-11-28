@@ -5,70 +5,104 @@ module.exports = async (req, res) => {
   try {
     const db = getAdminDB();
     const ip = getClientIp(req);
-    const { shop_slug, table_name, items, notes, lat, lng } = req.body || {};
+    const { table_name, items, notes, lat, lng } = req.body || {};
 
     if (!Array.isArray(items) || !items.length || items.length > 40) {
-      return res.status(400).json({ error: 'Invalid order items.' });
+      return res.status(400).json({ error: 'Your cart is empty or invalid.' });
     }
 
-    const { data: shop } = await db.from('shops').select('*').eq('slug', String(shop_slug || '')).eq('active', true).maybeSingle();
-    if (!shop) return res.status(404).json({ error: 'Shop not found.' });
+    const { data: cfg } = await db.from('restaurant_config').select('*').eq('id', 1).single();
+    if (!cfg?.subscription_active) return res.status(403).json({ error: 'Ordering is currently unavailable.' });
+    if (cfg.kitchen_paused) return res.status(403).json({ error: cfg.kitchen_pause_msg || 'Kitchen is paused right now.' });
 
-    const { data: table } = await db.from('dining_tables').select('*').eq('shop_id', shop.id).eq('name', String(table_name || '')).maybeSingle();
-    if (!table) return res.status(404).json({ error: 'Table not found.' });
+    const { data: table } = await db.from('dining_tables').select('*').eq('name', String(table_name || '')).maybeSingle();
+    if (!table) return res.status(404).json({ error: 'Invalid table QR.' });
 
-    // 1. Server-side Rate Limiter (max 2 orders per 30 seconds per table/IP)
-    const rl = await checkRateLimit(`order:${shop.id}:${table.id}:${ip}`, 2, 30);
-    if (!rl.allowed) {
-      return res.status(429).json({ error: `Please wait ${rl.retryAfter}s before placing another order.` });
-    }
+    // Rate limit: max 2 orders per 25s per table/IP
+    const rl = await checkRateLimit(`order:${table.id}:${ip}`, 2, 25);
+    if (!rl.allowed) return res.status(429).json({ error: `Please wait ${rl.retryAfter}s before sending another order.` });
 
-    // 2. Server-side Geofence Verification
-    if (shop.geo_enabled) {
+    // Server-side GPS geofencing
+    if (cfg.geo_enabled) {
       if (typeof lat !== 'number' || typeof lng !== 'number') {
-        return res.status(403).json({ error: 'GPS location is required to order at this table.' });
+        return res.status(403).json({ error: 'Please allow GPS location access to order at this table.' });
       }
-      const dist = haversineMeters(lat, lng, shop.geo_lat, shop.geo_lng);
-      if (dist > shop.geo_radius_m) {
-        return res.status(403).json({ error: `Outside restaurant geofence (${Math.round(dist)}m away; max ${shop.geo_radius_m}m).` });
+      const dist = haversineMeters(lat, lng, cfg.geo_lat, cfg.geo_lng);
+      if (dist > cfg.geo_radius_m) {
+        return res.status(403).json({ error: `You are ${Math.round(dist)}m away. Must be within ${cfg.geo_radius_m}m of the restaurant.` });
       }
     }
 
-    // 3. Server-side Price Lookup (NEVER trust browser prices!)
+    // Server-side pricing (variants + paid add-ons + stock verification)
     const itemIds = [...new Set(items.map(i => i.id))];
-    const { data: dbItems } = await db.from('menu_items')
-      .select('id,name,price,emoji,available')
-      .eq('shop_id', shop.id)
-      .in('id', itemIds);
+    const { data: dbItems } = await db.from('menu_items').select('*').in('id', itemIds);
 
     const verifiedItems = [];
     let subtotal = 0;
+    let maxPrep = 10;
+
     for (const reqItem of items) {
-      const qty = Math.min(25, Math.max(1, parseInt(reqItem.qty, 10) || 1));
+      const qty = Math.min(20, Math.max(1, parseInt(reqItem.qty, 10) || 1));
       const real = (dbItems || []).find(m => m.id === reqItem.id && m.available);
-      if (!real) return res.status(400).json({ error: 'One or more selected dishes are unavailable.' });
-      verifiedItems.push({ id: real.id, name: real.name, emoji: real.emoji, price: Number(real.price), qty });
-      subtotal += Number(real.price) * qty;
+      if (!real) return res.status(400).json({ error: 'One or more dishes are no longer available.' });
+      if (real.stock_count !== null && real.stock_count < qty) {
+        return res.status(400).json({ error: `Only ${real.stock_count} left of ${real.name}.` });
+      }
+
+      let unitPrice = Number(real.price);
+      let variantLabel = '';
+      if (reqItem.variant) {
+        const vObj = (real.variants || []).find(v => v.name === reqItem.variant);
+        if (vObj) {
+          unitPrice += Number(vObj.price_delta || 0);
+          variantLabel = vObj.name;
+        }
+      }
+
+      const chosenAddons = [];
+      if (Array.isArray(reqItem.addons)) {
+        for (const aName of reqItem.addons) {
+          const aObj = (real.addons || []).find(a => a.name === aName);
+          if (aObj) {
+            unitPrice += Number(aObj.price || 0);
+            chosenAddons.push(aObj.name);
+          }
+        }
+      }
+
+      maxPrep = Math.max(maxPrep, real.prep_mins || 15);
+      subtotal += unitPrice * qty;
+      verifiedItems.push({
+        id: real.id,
+        name: real.name,
+        emoji: real.emoji,
+        variant: variantLabel,
+        addons: chosenAddons,
+        price: unitPrice,
+        qty,
+        checked: false
+      });
+
+      // Decrement low-stock counter & auto-86 at 0
+      if (real.stock_count !== null) {
+        const nextStock = Math.max(0, real.stock_count - qty);
+        await db.from('menu_items').update({ stock_count: nextStock, available: nextStock > 0 }).eq('id', real.id);
+      }
     }
 
-    const tax = Number((subtotal * (Number(shop.tax_rate || 0) / 100)).toFixed(2));
-    const service_charge = Number((subtotal * (Number(shop.service_charge || 0) / 100)).toFixed(2));
-    const total = Number((subtotal + tax + service_charge).toFixed(2));
     const order_code = 'ORD-' + Math.floor(1000 + Math.random() * 9000);
-
     const { data: created, error } = await db.from('orders').insert({
       order_code,
-      shop_id: shop.id,
       table_id: table.id,
       table_name: table.name,
+      table_zone: table.zone || 'Main Hall',
       items: verifiedItems,
       subtotal,
-      tax,
-      service_charge,
-      total,
+      total: subtotal,
       status: 'new',
-      notes: cleanText(notes, 180),
-      source: 'qr'
+      notes: cleanText(notes, 200),
+      source: 'qr',
+      target_prep_mins: maxPrep
     }).select().single();
 
     if (error) throw error;

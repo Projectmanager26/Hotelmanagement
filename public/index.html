@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Restaurant OS v3 Pro — Secured Multi-Tenant SaaS</title>
+  <title>Restaurant OS Pro — Command Center</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
@@ -15,32 +16,27 @@
   <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 21c3.6 0 6.2-2.4 6.2-5.6 0-3-2.3-4.6-3.4-7.4-.4 1.6-1.4 2.6-2.4 3.2.2-2.6-1-5.4-2.4-7.2.2 3.2-3.2 4.8-3.2 9.4C6.8 18 8.9 21 12 21z"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></symbol>
-  <symbol id="i-store" viewBox="0 0 24 24"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.3"/><path d="M2.8 20.2a6.4 6.4 0 0 1 12.8 0"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></symbol>
-  <symbol id="i-bill" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 15.5V10a6 6 0 1 0-12 0v5.5L4 18.5h16z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><polygon points="12 2 15 9 22 9.5 16.5 14 18.2 21 12 17.3 5.8 21 7.5 14 2 9.5 9 9"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5.5 3.4 10.7 8 12 4.6-1.3 8-6.5 8-12V5z"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 </svg>
 
-<!-- SECURED ID + PASSWORD LOGIN -->
+<!-- SECURED LOGIN SCREEN -->
 <div class="login-screen" id="loginScreen">
   <div class="login-card" style="text-align:left">
     <div style="text-align:center;margin-bottom:16px">
-      <div style="font-size:38px;margin-bottom:6px">🛡️</div>
+      <div style="font-size:40px;margin-bottom:6px">🍛</div>
       <h2>Restaurant OS Pro</h2>
-      <p>Sign in with your assigned Email / Login ID and Password</p>
+      <p>Sign in with your Email / Login ID & Password</p>
     </div>
-    <div class="field">
-      <label>Email / Login ID</label>
-      <input id="loginIdInput" type="text" placeholder="e.g. superadmin@restaurantos.com" autocomplete="username" />
-    </div>
-    <div class="field">
-      <label>Password</label>
-      <input id="loginPassInput" type="password" placeholder="Enter your password" autocomplete="current-password" onkeydown="if(event.key==='Enter')App.login()" />
-    </div>
+    <div class="field"><label>Login ID / Email</label><input id="loginIdInput" type="text" placeholder="admin@hotel.com" autocomplete="username" /></div>
+    <div class="field"><label>Password</label><input id="loginPassInput" type="password" placeholder="Enter password" autocomplete="current-password" onkeydown="if(event.key==='Enter')App.login()" /></div>
     <button class="btn btn-primary btn-block" id="loginBtn" onclick="App.login()">Sign In Securely</button>
   </div>
 </div>
@@ -49,47 +45,83 @@
 <div class="app" id="consoleApp" style="display:none">
   <aside class="sidebar" id="sidebar">
     <div class="brand">
-      <div class="brand-mark" id="brandMark">🍽️</div>
-      <div class="brand-txt"><strong id="brandName">Restaurant OS</strong><span id="brandTag">Secured SaaS</span></div>
+      <div class="brand-mark" id="brandMark">🍛</div>
+      <div class="brand-txt"><strong id="brandName">Restaurant OS</strong><span id="brandTag">Pro Edition</span></div>
     </div>
     <div class="role-switch" style="cursor:default">
-      <div class="role-ico" id="roleIco">SA</div>
+      <div class="role-ico" id="roleIco">AD</div>
       <div class="meta"><strong id="roleName">User</strong><span id="roleUser">ROLE</span></div>
       <button class="btn btn-ghost btn-xs" onclick="App.logout()">Logout</button>
     </div>
+    <div id="rolePreviewWrap" style="padding:0 12px 10px;display:none">
+      <select id="rolePreviewSel" class="oselect" style="width:100%;max-width:none" onchange="App.setPreviewRole(this.value)">
+        <option value="">👁️ View Interface As: My Role</option>
+        <option value="admin">👁️ Preview: Admin Interface</option>
+        <option value="manager">👁️ Preview: Manager Interface</option>
+        <option value="chef">👁️ Preview: Chef KDS Interface</option>
+        <option value="waiter">👁️ Preview: Waiter Interface</option>
+      </select>
+    </div>
     <nav class="nav" id="nav"></nav>
     <div class="sidebar-foot">
-      <div class="conn-pill"><span class="conn-dot live"></span><span>ID/Pass Backend Secured</span></div>
+      <button class="preview-btn" onclick="App.openCustomer('T-01')">📱 Preview Customer Menu</button>
     </div>
   </aside>
   <div class="sidebar-backdrop" onclick="document.getElementById('sidebar').classList.remove('open')"></div>
 
   <div class="main">
+    <div id="subBanner" class="sub-banner" style="display:none"></div>
+    <div id="previewBanner" class="role-preview-bar" style="display:none">
+      <span id="previewBannerTxt">Viewing Interface Preview</span>
+      <button class="btn btn-xs" style="background:rgba(255,255,255,.2);color:#fff" onclick="App.setPreviewRole('')">Exit Preview</button>
+    </div>
     <header class="topbar">
       <button class="hamburger" onclick="document.getElementById('sidebar').classList.toggle('open')"><svg class="i"><use href="#i-menu"/></svg></button>
       <div>
         <div class="page-title" id="pageTitle">Dashboard</div>
-        <div class="page-sub"><span class="role-pill" id="rolePill">ROLE</span><span id="pageSub"></span></div>
+        <div class="page-sub"><span class="role-pill" id="rolePill">ADMIN</span><span id="pageSub"></span></div>
       </div>
       <div class="topbar-spacer"></div>
+      <button id="dutyBtn" class="duty-pill duty-off" onclick="App.toggleDuty()">🕒 Clock In</button>
       <div class="voice-bar">
-        <button id="voiceMuteBtn" class="v-on" onclick="App.toggleVoice()">🔊 Voice On</button>
-        <button onclick="App.testVoice()">▶ Test</button>
+        <button id="voiceMuteBtn" class="v-on" onclick="App.toggleVoice()">🔔🔊 On</button>
+        <button onclick="App.testVoice()">▶</button>
       </div>
-      <select class="oselect" id="outletSelect" onchange="App.selectShop(this.value)"></select>
       <button class="icon-btn" onclick="App.toggleTheme()"><svg class="i"><use href="#i-sun"/></svg></button>
     </header>
     <main class="content" id="content"></main>
   </div>
 </div>
 
+<!-- CHEF INSTANT ACCEPT / REJECT POPUP -->
+<div class="chef-popup-wrap" id="chefPopup">
+  <div class="chef-popup">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <span class="badge b-red">🔥 NEW INCOMING ORDER</span>
+      <b id="cpTable" style="font-size:20px;color:var(--accent)">TABLE T-01</b>
+    </div>
+    <div id="cpItems" style="background:var(--surface-2);border-radius:12px;padding:12px;margin-bottom:12px;font-size:13.5px"></div>
+    <div class="field">
+      <label>Optional Message to Customer (Wait time or Rejection reason)</label>
+      <input id="cpMsg" placeholder="e.g. Preparing fresh (15m) OR Dish finished, please try..." />
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <button class="btn btn-danger" onclick="App.chefPopupReject()">✕ Reject Order</button>
+      <button class="btn btn-primary" onclick="App.chefPopupAccept()">🔥 Accept & Cook</button>
+    </div>
+    <button class="btn btn-ghost btn-xs btn-block" style="margin-top:8px" onclick="App.closeChefPopup()">Dismiss Popup (Decide on KDS)</button>
+  </div>
+</div>
+
 <!-- CUSTOMER QR APP -->
 <div class="customer-wrap" id="customerApp">
-  <div class="customer-bar"><button class="btn btn-ghost btn-sm" onclick="App.backToConsole()">← Back</button></div>
+  <div class="customer-bar" id="custTopBar">
+    <button class="btn btn-ghost btn-sm" onclick="App.backToConsole()">← Back to Console</button>
+  </div>
   <div class="phone-frame"><div class="phone-screen" id="phoneScreen"></div></div>
 </div>
 
-<!-- MODAL -->
+<!-- GENERAL MODAL -->
 <div class="modal-wrap" id="modal" onclick="if(event.target===this)closeModal()">
   <div class="modal">
     <div class="modal-head"><div style="flex:1"><h3 id="modalTitle"></h3><p id="modalSub"></p></div><button class="icon-btn" onclick="closeModal()"><svg class="i"><use href="#i-x"/></svg></button></div>

@@ -10,15 +10,30 @@ window.API = (function() {
     return data;
   }
 
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
   return {
     getSession: () => req('/api/auth'),
     login: (login_id, password) => req('/api/auth', { method: 'POST', body: JSON.stringify({ login_id, password }) }),
     logout: () => req('/api/auth', { method: 'DELETE' }),
-    getConsole: (shopId) => req(`/api/console${shopId ? '?shop_id=' + encodeURIComponent(shopId) : ''}`),
-    consoleAction: (action, payload) => req('/api/console', { method: 'POST', body: JSON.stringify({ action, payload }) }),
-    getPublicMenu: (shop, table) => req(`/api/public-menu?shop=${encodeURIComponent(shop || '')}&table=${encodeURIComponent(table || '')}`),
-    placeCustomerOrder: (body) => req('/api/customer-order', { method: 'POST', body: JSON.stringify(body) }),
-    sendCustomerPing: (body) => req('/api/customer-ping', { method: 'POST', body: JSON.stringify(body) }),
-    exportCsvUrl: (table, shopId) => `/api/export-csv?table=${encodeURIComponent(table)}${shopId ? '&shop_id=' + encodeURIComponent(shopId) : ''}`
+    getConsole: () => req('/api/console'),
+    action: (action, payload) => req('/api/console', { method: 'POST', body: JSON.stringify({ action, payload }) }),
+    uploadFile: async (file, folder = 'dishes') => {
+      if (file.size > 4.1 * 1024 * 1024) throw new Error('File must be under 4 MB');
+      const base64 = await fileToBase64(file);
+      return req('/api/upload', { method: 'POST', body: JSON.stringify({ filename: file.name, contentType: file.type, base64, folder }) });
+    },
+    getPublicMenu: (table) => req(`/api/public-menu${table ? '?table=' + encodeURIComponent(table) : ''}`),
+    placeOrder: (body) => req('/api/customer-order', { method: 'POST', body: JSON.stringify(body) }),
+    sendPing: (body) => req('/api/customer-ping', { method: 'POST', body: JSON.stringify(body) }),
+    sendFeedback: (body) => req('/api/customer-feedback', { method: 'POST', body: JSON.stringify(body) }),
+    exportCsvUrl: (table) => `/api/export-csv?table=${encodeURIComponent(table)}`
   };
 })();

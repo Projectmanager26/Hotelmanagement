@@ -285,7 +285,7 @@ tbody tr:hover{background:var(--surface-2)}
 .qr-box img{display:block;width:146px;height:146px}
 
 /* Modal & Toast */
-.modal-wrap{position:fixed;inset:0;z-index:90;display:none;place-items:center;padding:16px;background:rgba(0,0,0,.75);backdrop-filter:blur(6px)}
+.modal-wrap{position:fixed;inset:0;z-index:250;display:none;place-items:center;padding:16px;background:rgba(0,0,0,.75);backdrop-filter:blur(6px)}
 .modal-wrap.open{display:grid}
 .modal{background:var(--surface);border:1px solid var(--border);border-radius:18px;width:100%;max-width:580px;max-height:90vh;overflow:hidden;display:flex;flex-direction:column}
 .modal-head{display:flex;align-items:flex-start;gap:12px;padding:20px 22px 14px}
@@ -293,7 +293,7 @@ tbody tr:hover{background:var(--surface-2)}
 .modal-head p{font-size:12px;color:var(--text-3)}
 .modal-body{padding:0 22px 14px;overflow-y:auto}
 .modal-foot{display:flex;justify-content:flex-end;gap:10px;padding:15px 22px;border-top:1px solid var(--border);background:var(--surface-2)}
-.toasts{position:fixed;bottom:20px;right:20px;z-index:130;display:flex;flex-direction:column;gap:8px;max-width:340px}
+.toasts{position:fixed;bottom:20px;right:20px;z-index:300;display:flex;flex-direction:column;gap:8px;max-width:340px}
 .toast{background:var(--surface);color:var(--text);padding:12px 16px;border-radius:12px;font-size:13px;font-weight:600;border:1px solid var(--border);border-left:4px solid var(--accent);box-shadow:0 12px 32px rgba(0,0,0,.6)}
 
 /* ============ CUSTOMER QR APP ============ */
@@ -390,3 +390,21 @@ tbody tr:hover{background:var(--surface-2)}
 .chef-popup{background:var(--surface);border:2px solid var(--red);border-radius:20px;width:100%;max-width:460px;padding:22px;box-shadow:0 24px 80px rgba(255,71,87,.35)}
 .upload-box{display:flex;align-items:center;gap:10px;padding:10px;border:1px dashed var(--border-hi);border-radius:10px;background:var(--surface-2)}
 .upload-preview{width:46px;height:46px;border-radius:9px;object-fit:cover;background:var(--surface);display:grid;place-items:center;font-size:22px;flex:none;overflow:hidden}
+
+/* v4.1 Full-Screen Customer QR Mode (Zero Black Strips) & Smooth UX */
+.customer-wrap.fullscreen-qr{
+  padding:0!important;background:#faf7f2!important;overflow:hidden!important;
+  height:100dvh!important;width:100vw!important;gap:0!important;
+}
+.customer-wrap.fullscreen-qr .phone-frame{
+  width:100%!important;max-width:560px!important;height:100dvh!important;
+  border-radius:0!important;padding:0!important;background:#faf7f2!important;box-shadow:none!important;
+}
+.customer-wrap.fullscreen-qr .phone-screen{
+  border-radius:0!important;height:100dvh!important;
+}
+.cust-hero{padding:20px 18px 16px!important}
+.menu-item-c{transition:transform .12s ease, box-shadow .12s ease}
+.menu-item-c:active{transform:scale(.985)}
+.skel-card{height:76px;border-radius:16px;background:linear-gradient(90deg,#efe9df 25%,#f7f3ec 50%,#efe9df 75%);background-size:200% 100%;animation:shimmer 1.2s infinite;margin-bottom:10px}
+@keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}

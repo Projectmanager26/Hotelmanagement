@@ -1,19 +1,22 @@
 /**
- * Restaurant OS Pro v4 — Customer QR App
- * Features: 3D Dish Viewer, Filters, Variants & Add-ons, Upsells, Bilingual Toggle,
- * Live Kitchen Load, Custom Services, Call Waiter, Optional Request Bill, Order More, Feedback
+ * Restaurant OS Pro v4.1 — Ultra-Fast Full-Screen Customer QR App
+ * Features: Instant localStorage cache boot, Lazy 3D Viewer, Order Confirmation Popup,
+ * Smart Polling, Filters, Variants & Add-ons, Upsells, Bilingual Toggle, Custom Services, Feedback
  */
 window.CustomerApp = (function() {
+  const CACHE_KEY = 'ros_v41_menu_cache';
   const cState = {
     tableName: '',
     data: null,
     catId: null,
-    filter: 'all', // all | veg | nonveg | jain | special | spicy
+    filter: 'all',
     altLang: false,
     cart: [],
-    view: 'menu', // menu | orders | services | feedback
+    view: 'menu',
     fbRating: 5,
-    pollTimer: null
+    pollTimer: null,
+    modelViewerLoaded: false,
+    pendingNotes: ''
   };
 
   function esc(s) {
@@ -23,15 +26,38 @@ window.CustomerApp = (function() {
   function tName(obj) { return (cState.altLang && obj.name_alt) ? obj.name_alt : obj.name; }
   function tDesc(obj) { return (cState.altLang && obj.description_alt) ? obj.description_alt : (obj.description || ''); }
 
+  function renderSkeleton() {
+    const screen = document.getElementById('phoneScreen');
+    if (!screen) return;
+    screen.innerHTML = `
+      <div class="cust-hero"><div class="outlet">🍽️ Loading Menu...</div><div class="meta">Table <span class="pill">${esc(cState.tableName || '...')}</span></div></div>
+      <div class="cust-body">${'<div class="skel-card"></div>'.repeat(5)}</div>
+    `;
+  }
+
   async function load(silent = false) {
+    if (!silent && !cState.data) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+        if (cached && cached.config) {
+          cState.data = cached;
+          document.documentElement.style.setProperty('--accent', cached.config.accent_color || '#ff6b35');
+          render();
+        } else {
+          renderSkeleton();
+        }
+      } catch (e) { renderSkeleton(); }
+    }
     try {
-      cState.data = await API.getPublicMenu(cState.tableName);
-      cState.tableName = cState.data.table?.name || cState.tableName || 'T-01';
-      document.documentElement.style.setProperty('--accent', cState.data.config.accent_color || '#ff6b35');
+      const fresh = await API.getPublicMenu(cState.tableName);
+      cState.data = fresh;
+      cState.tableName = fresh.table?.name || cState.tableName || 'T-01';
+      document.documentElement.style.setProperty('--accent', fresh.config.accent_color || '#ff6b35');
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify(fresh)); } catch (e) {}
       render();
     } catch (e) {
-      if (!silent) {
-        document.getElementById('phoneScreen').innerHTML = `<div style="padding:36px;text-align:center"><h3>Unavailable</h3><p style="color:#666;margin-top:8px">${esc(e.message)}</p></div>`;
+      if (!silent && !cState.data) {
+        document.getElementById('phoneScreen').innerHTML = `<div style="padding:36px;text-align:center"><h3>Unavailable</h3><p style="color:#666;margin-top:8px">${esc(e.message)}</p><button class="btn btn-primary btn-sm" style="margin-top:14px" onclick="CustomerApp.open('${esc(cState.tableName)}')">Retry</button></div>`;
       }
     }
   }
@@ -49,8 +75,8 @@ window.CustomerApp = (function() {
           <button onclick="CustomerApp.toggleLang()" style="background:rgba(255,255,255,.22);color:#fff;padding:3px 9px;border-radius:16px;font-size:11px;font-weight:800">${cState.altLang ? 'EN' : esc(config.second_lang_label || 'हिंदी')}</button>
         </div>
         <div class="meta">
-          Table <span class="pill">${esc(table?.name || '—')}</span>
-          <span style="font-size:11px">⏱ ~${kitchen_load.est_wait_mins}m wait</span>
+          Table <span class="pill">${esc(table?.name || cState.tableName || '—')}</span>
+          <span style="font-size:11px">⏱ ~${kitchen_load?.est_wait_mins || 15}m wait</span>
           <button onclick="CustomerApp.ping('waiter','Call Waiter')" style="margin-left:auto;background:rgba(255,255,255,.25);color:#fff;padding:4px 10px;border-radius:20px;font-size:11px;font-weight:800">🔔 Waiter</button>
         </div>
       </div>
@@ -65,12 +91,11 @@ window.CustomerApp = (function() {
       </div>
     `;
 
-    // ---- ORDERS TAB ----
     if (cState.view === 'orders') {
       screen.innerHTML = `${hero}
         <div class="cust-body" style="padding-bottom:80px">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-            <b style="font-size:15px">Table ${esc(table?.name)} Orders</b>
+            <b style="font-size:15px">Table ${esc(table?.name || cState.tableName)} Orders</b>
             <button class="btn btn-primary btn-xs" onclick="CustomerApp.setView('menu')">+ Order More</button>
           </div>
           ${table_orders.length ? table_orders.map(o => {
@@ -106,7 +131,6 @@ window.CustomerApp = (function() {
       return;
     }
 
-    // ---- SERVICES TAB ----
     if (cState.view === 'services') {
       screen.innerHTML = `${hero}
         <div class="cust-body">
@@ -121,7 +145,6 @@ window.CustomerApp = (function() {
       return;
     }
 
-    // ---- FEEDBACK TAB ----
     if (cState.view === 'feedback') {
       screen.innerHTML = `${hero}
         <div class="cust-body">
@@ -138,7 +161,6 @@ window.CustomerApp = (function() {
       return;
     }
 
-    // ---- MENU TAB ----
     const activeCat = categories.find(c => c.id === cState.catId) || categories[0];
     cState.catId = activeCat?.id || null;
 
@@ -165,13 +187,13 @@ window.CustomerApp = (function() {
       </div>
       <div class="cust-body">
         ${config.banner_path ? `<div style="border-radius:14px;overflow:hidden;margin-bottom:12px;position:relative;height:110px">
-          <img src="${esc(config.banner_path)}" style="width:100%;height:100%;object-fit:cover">
+          <img src="${esc(config.banner_path)}" loading="lazy" style="width:100%;height:100%;object-fit:cover">
           <div style="position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.65),transparent);display:flex;align-items:flex-end;padding:10px;color:#fff;font-weight:800;font-size:14px">${esc(config.banner_title || '')}</div>
         </div>` : ''}
         ${items.map(m => {
           const qtyInCart = cState.cart.filter(l => l.id === m.id).reduce((s, l) => s + l.qty, 0);
           return `<div class="menu-item-c" onclick="CustomerApp.tapDish('${m.id}')">
-            <div class="mi-emoji">${m.photo_path ? `<img src="${esc(m.photo_path)}" style="width:100%;height:100%;object-fit:cover;border-radius:12px">` : esc(m.emoji)}</div>
+            <div class="mi-emoji">${m.photo_path ? `<img src="${esc(m.photo_path)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:12px">` : esc(m.emoji)}</div>
             <div style="flex:1;min-width:0">
               <div style="font-weight:800;font-size:13.5px;display:flex;align-items:center;gap:5px">
                 <span class="veg-dot ${esc(m.dietary)}"></span>
@@ -194,7 +216,7 @@ window.CustomerApp = (function() {
       <div class="cart-drawer" id="custCartDrawer" onclick="if(event.target===this)CustomerApp.closeCart()">
         <div class="cart-panel">
           <div style="padding:16px 20px 10px;border-bottom:1px solid #ede5d8;display:flex;justify-content:space-between;align-items:center">
-            <h4 style="font-size:16px;font-weight:800">Table ${esc(table?.name)} Cart</h4>
+            <h4 style="font-size:16px;font-weight:800">Table ${esc(table?.name || cState.tableName)} Cart</h4>
             <button onclick="CustomerApp.closeCart()" style="font-size:20px;color:#7a6c5d">✕</button>
           </div>
           <div style="padding:10px 20px;overflow-y:auto;flex:1" id="custCartBody"></div>
@@ -207,7 +229,6 @@ window.CustomerApp = (function() {
 
   function renderCart() {
     const sub = cState.cart.reduce((s, l) => s + l.price * l.qty, 0);
-    // Smart Upsells ("Pairs Well With")
     const upsellIds = new Set();
     cState.cart.forEach(l => {
       const m = cState.data.menu_items.find(x => x.id === l.id);
@@ -227,9 +248,9 @@ window.CustomerApp = (function() {
             ${l.addons?.length?`<div style="font-size:10.5px;color:#7a6c5d">+ ${l.addons.map(esc).join(', ')}</div>`:''}
             <small>${money(l.price)}</small>
           </div>
-          <button onclick="CustomerApp.qty(${idx},-1)" style="width:26px;height:26px;border-radius:8px;background:#f4ede3;font-weight:800">−</button>
+          <button onclick="CustomerApp.qty(${idx},-1)" style="width:28px;height:28px;border-radius:8px;background:#f4ede3;font-weight:800">−</button>
           <b>${l.qty}</b>
-          <button onclick="CustomerApp.qty(${idx},1)" style="width:26px;height:26px;border-radius:8px;background:#f4ede3;font-weight:800">+</button>
+          <button onclick="CustomerApp.qty(${idx},1)" style="width:28px;height:28px;border-radius:8px;background:#f4ede3;font-weight:800">+</button>
         </div>
       `).join('')}
       ${upsells.length ? `<div style="margin-top:12px;background:#fff8ed;border-radius:12px;padding:10px">
@@ -243,25 +264,36 @@ window.CustomerApp = (function() {
 
     document.getElementById('custCartFoot').innerHTML = `
       <div style="display:flex;justify-content:space-between;font-weight:900;font-size:16px;margin-bottom:10px"><span>Total</span><span style="color:var(--accent)">${money(sub)}</span></div>
-      <input id="custNotes" placeholder="Cooking notes (optional)..." style="width:100%;padding:9px;border:1px solid #ddd;border-radius:9px;margin-bottom:10px;background:#faf7f2;color:#1a1208">
-      <button id="placeOrdBtn" class="btn btn-primary btn-block" onclick="CustomerApp.placeOrder()">Send Order to Kitchen</button>
+      <input id="custNotes" value="${esc(cState.pendingNotes)}" placeholder="Cooking notes (optional)..." style="width:100%;padding:9px;border:1px solid #ddd;border-radius:9px;margin-bottom:10px;background:#faf7f2;color:#1a1208">
+      <button class="btn btn-primary btn-block" onclick="CustomerApp.openConfirmOrder()">Review & Confirm Order →</button>
     `;
   }
 
   function getGPS() {
     return new Promise((resolve) => {
       if (!navigator.geolocation) return resolve({});
-      navigator.geolocation.getCurrentPosition(p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }), () => resolve({}), { enableHighAccuracy: true, timeout: 8000 });
+      navigator.geolocation.getCurrentPosition(p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }), () => resolve({}), { enableHighAccuracy: true, timeout: 6000 });
     });
+  }
+
+  function ensureModelViewer() {
+    if (cState.modelViewerLoaded) return;
+    cState.modelViewerLoaded = true;
+    const s = document.createElement('script');
+    s.type = 'module';
+    s.src = 'https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js';
+    document.head.appendChild(s);
   }
 
   return {
     open(table) {
       cState.tableName = table || '';
       cState.view = 'menu';
-      load();
+      load(false);
       clearInterval(cState.pollTimer);
-      cState.pollTimer = setInterval(() => load(true), 5000);
+      cState.pollTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') load(true);
+      }, 8000);
     },
     stop() { clearInterval(cState.pollTimer); },
     setView(v) { cState.view = v; render(); },
@@ -270,7 +302,8 @@ window.CustomerApp = (function() {
     toggleLang() { cState.altLang = !cState.altLang; render(); },
     setRating(n) { cState.fbRating = n; render(); },
     view3D(src, name) {
-      window.openModalPublic && window.openModalPublic(`🧊 3D Preview: ${name}`, 'Drag to rotate · Pinch to zoom', `
+      ensureModelViewer();
+      window.openModalPublic(`🧊 3D Preview: ${name}`, 'Drag to rotate · Pinch to zoom', `
         <model-viewer src="${esc(src)}" camera-controls auto-rotate ar style="width:100%;height:340px;background:#111;border-radius:14px"></model-viewer>
       `, `<button class="btn btn-primary" onclick="closeModal()">Close 3D</button>`);
     },
@@ -282,12 +315,12 @@ window.CustomerApp = (function() {
 
       window.openModalPublic(tName(m), `Customize your dish · Base ${money(m.price)}`, `
         ${m.variants?.length ? `<div class="field"><label>Choose Variant</label>
-          ${m.variants.map((v, i) => `<label style="display:flex;align-items:center;gap:8px;padding:7px;background:var(--surface-2);border-radius:8px;margin-bottom:5px;cursor:pointer">
+          ${m.variants.map((v, i) => `<label style="display:flex;align-items:center;gap:8px;padding:8px;background:var(--surface-2);border-radius:8px;margin-bottom:5px;cursor:pointer">
             <input type="radio" name="cvVar" value="${esc(v.name)}" data-delta="${v.price_delta||0}" ${i===0?'checked':''}>
             <span style="flex:1">${esc(v.name)}</span><b>${v.price_delta>0?'+'+money(v.price_delta):'Included'}</b>
           </label>`).join('')}</div>` : ''}
         ${m.addons?.length ? `<div class="field"><label>Optional Paid Add-ons</label>
-          ${m.addons.map(a => `<label style="display:flex;align-items:center;gap:8px;padding:7px;background:var(--surface-2);border-radius:8px;margin-bottom:5px;cursor:pointer">
+          ${m.addons.map(a => `<label style="display:flex;align-items:center;gap:8px;padding:8px;background:var(--surface-2);border-radius:8px;margin-bottom:5px;cursor:pointer">
             <input type="checkbox" class="cvAdd" value="${esc(a.name)}" data-price="${a.price||0}">
             <span style="flex:1">${esc(a.name)}</span><b>+${money(a.price)}</b>
           </label>`).join('')}</div>` : ''}
@@ -325,23 +358,56 @@ window.CustomerApp = (function() {
       if (cState.cart[idx].qty <= 0) cState.cart.splice(idx, 1);
       if (!cState.cart.length) { this.closeCart(); render(); } else { renderCart(); render(); }
     },
+    openConfirmOrder() {
+      cState.pendingNotes = document.getElementById('custNotes')?.value || '';
+      const sub = cState.cart.reduce((s, l) => s + l.price * l.qty, 0);
+      const tLabel = cState.data?.table?.name || cState.tableName;
+      window.openModalPublic(
+        'Confirm Your Order',
+        `Table ${tLabel} · Sending directly to Kitchen`,
+        `
+          <div style="background:var(--surface-2);border-radius:12px;padding:12px;margin-bottom:12px">
+            ${cState.cart.map(l => `<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:13px">
+              <span><b>${l.qty}×</b> ${esc(l.emoji)} ${esc(l.name)} ${l.variant?'('+esc(l.variant)+')':''}</span>
+              <b>${money(l.price * l.qty)}</b>
+            </div>`).join('')}
+            <div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-weight:900;font-size:15px">
+              <span>Total</span><span style="color:var(--accent)">${money(sub)}</span>
+            </div>
+          </div>
+          ${cState.pendingNotes ? `<div class="cell-sub" style="margin-bottom:8px">📝 Note: ${esc(cState.pendingNotes)}</div>` : ''}
+          <div id="confirmErr" style="color:var(--red);font-size:12.5px;font-weight:700;display:none;margin-top:6px"></div>
+        `,
+        `
+          <button class="btn btn-ghost" onclick="closeModal()">Edit Cart</button>
+          <button id="placeOrdBtn" class="btn btn-primary" onclick="CustomerApp.placeOrder()">✅ Confirm & Send Order</button>
+        `
+      );
+    },
     async placeOrder() {
       const btn = document.getElementById('placeOrdBtn');
-      if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+      const errEl = document.getElementById('confirmErr');
+      if (errEl) errEl.style.display = 'none';
+      if (btn) { btn.disabled = true; btn.textContent = 'Sending to Kitchen...'; }
       try {
         const gps = cState.data.config.geo_enabled ? await getGPS() : {};
         await API.placeOrder({
           table_name: cState.tableName,
           items: cState.cart.map(i => ({ id: i.id, qty: i.qty, variant: i.variant, addons: i.addons })),
-          notes: document.getElementById('custNotes')?.value || '',
+          notes: cState.pendingNotes,
           lat: gps.lat, lng: gps.lng
         });
-        cState.cart = []; this.closeCart(); cState.view = 'orders';
-        window.showToast('Order sent to kitchen!');
+        cState.cart = [];
+        cState.pendingNotes = '';
+        closeModal();
+        this.closeCart();
+        cState.view = 'orders';
+        window.showToast('✅ Order sent to kitchen!');
         await load(true);
       } catch (e) {
+        if (errEl) { errEl.textContent = '⚠️ ' + e.message; errEl.style.display = 'block'; }
         window.showToast(e.message);
-        if (btn) { btn.disabled = false; btn.textContent = 'Send Order to Kitchen'; }
+        if (btn) { btn.disabled = false; btn.textContent = '✅ Confirm & Send Order'; }
       }
     },
     async ping(type, label) {

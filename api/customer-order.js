@@ -11,15 +11,28 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: 'Your cart is empty or invalid.' });
     }
 
-    const { data: cfg } = await db.from('restaurant_config').select('*').eq('id', 1).single();
+    const itemIds = [...new Set(items.map(i => i.id))];
+
+    // Parallel fetch: config + table + requested menu items in 1 round-trip
+    const [cfgRes, tableRes, dbItemsRes] = await Promise.all([
+      db.from('restaurant_config').select('*').eq('id', 1).single(),
+      db.from('dining_tables').select('*').ilike('name', String(table_name || '').trim()).maybeSingle(),
+      db.from('menu_items').select('*').in('id', itemIds)
+    ]);
+
+    const cfg = cfgRes.data;
     if (!cfg?.subscription_active) return res.status(403).json({ error: 'Ordering is currently unavailable.' });
     if (cfg.kitchen_paused) return res.status(403).json({ error: cfg.kitchen_pause_msg || 'Kitchen is paused right now.' });
 
-    const { data: table } = await db.from('dining_tables').select('*').eq('name', String(table_name || '')).maybeSingle();
-    if (!table) return res.status(404).json({ error: 'Invalid table QR.' });
+    let table = tableRes.data;
+    if (!table) {
+      const { data: firstT } = await db.from('dining_tables').select('*').order('name').limit(1).maybeSingle();
+      table = firstT;
+    }
+    if (!table) return res.status(404).json({ error: 'No tables configured in restaurant.' });
 
-    // Rate limit: max 2 orders per 25s per table/IP
-    const rl = await checkRateLimit(`order:${table.id}:${ip}`, 2, 25);
+    // Rate limit: max 3 orders per 20s per table/IP
+    const rl = await checkRateLimit(`order:${table.id}:${ip}`, 3, 20);
     if (!rl.allowed) return res.status(429).json({ error: `Please wait ${rl.retryAfter}s before sending another order.` });
 
     // Server-side GPS geofencing
@@ -33,17 +46,15 @@ module.exports = async (req, res) => {
       }
     }
 
-    // Server-side pricing (variants + paid add-ons + stock verification)
-    const itemIds = [...new Set(items.map(i => i.id))];
-    const { data: dbItems } = await db.from('menu_items').select('*').in('id', itemIds);
-
+    const dbItems = dbItemsRes.data || [];
     const verifiedItems = [];
+    const stockUpdates = [];
     let subtotal = 0;
     let maxPrep = 10;
 
     for (const reqItem of items) {
       const qty = Math.min(20, Math.max(1, parseInt(reqItem.qty, 10) || 1));
-      const real = (dbItems || []).find(m => m.id === reqItem.id && m.available);
+      const real = dbItems.find(m => m.id === reqItem.id && m.available);
       if (!real) return res.status(400).json({ error: 'One or more dishes are no longer available.' });
       if (real.stock_count !== null && real.stock_count < qty) {
         return res.status(400).json({ error: `Only ${real.stock_count} left of ${real.name}.` });
@@ -53,60 +64,42 @@ module.exports = async (req, res) => {
       let variantLabel = '';
       if (reqItem.variant) {
         const vObj = (real.variants || []).find(v => v.name === reqItem.variant);
-        if (vObj) {
-          unitPrice += Number(vObj.price_delta || 0);
-          variantLabel = vObj.name;
-        }
+        if (vObj) { unitPrice += Number(vObj.price_delta || 0); variantLabel = vObj.name; }
       }
 
       const chosenAddons = [];
       if (Array.isArray(reqItem.addons)) {
         for (const aName of reqItem.addons) {
           const aObj = (real.addons || []).find(a => a.name === aName);
-          if (aObj) {
-            unitPrice += Number(aObj.price || 0);
-            chosenAddons.push(aObj.name);
-          }
+          if (aObj) { unitPrice += Number(aObj.price || 0); chosenAddons.push(aObj.name); }
         }
       }
 
       maxPrep = Math.max(maxPrep, real.prep_mins || 15);
       subtotal += unitPrice * qty;
       verifiedItems.push({
-        id: real.id,
-        name: real.name,
-        emoji: real.emoji,
-        variant: variantLabel,
-        addons: chosenAddons,
-        price: unitPrice,
-        qty,
-        checked: false
+        id: real.id, name: real.name, emoji: real.emoji,
+        variant: variantLabel, addons: chosenAddons, price: unitPrice, qty, checked: false
       });
 
-      // Decrement low-stock counter & auto-86 at 0
       if (real.stock_count !== null) {
         const nextStock = Math.max(0, real.stock_count - qty);
-        await db.from('menu_items').update({ stock_count: nextStock, available: nextStock > 0 }).eq('id', real.id);
+        stockUpdates.push(db.from('menu_items').update({ stock_count: nextStock, available: nextStock > 0 }).eq('id', real.id));
       }
     }
 
     const order_code = 'ORD-' + Math.floor(1000 + Math.random() * 9000);
-    const { data: created, error } = await db.from('orders').insert({
-      order_code,
-      table_id: table.id,
-      table_name: table.name,
-      table_zone: table.zone || 'Main Hall',
-      items: verifiedItems,
-      subtotal,
-      total: subtotal,
-      status: 'new',
-      notes: cleanText(notes, 200),
-      source: 'qr',
-      target_prep_mins: maxPrep
-    }).select().single();
+    const [createdRes] = await Promise.all([
+      db.from('orders').insert({
+        order_code, table_id: table.id, table_name: table.name, table_zone: table.zone || 'Main Hall',
+        items: verifiedItems, subtotal, total: subtotal, status: 'new',
+        notes: cleanText(notes, 200), source: 'qr', target_prep_mins: maxPrep
+      }).select().single(),
+      ...stockUpdates
+    ]);
 
-    if (error) throw error;
-    return res.status(201).json({ order: created });
+    if (createdRes.error) throw createdRes.error;
+    return res.status(201).json({ order: createdRes.data });
   } catch (e) {
     return res.status(500).json({ error: e.message });
   }

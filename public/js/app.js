@@ -779,7 +779,7 @@
     },
     qrUrl(tName) { return `https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=8&data=${encodeURIComponent(`${location.origin}/#customer?table=${encodeURIComponent(tName)}`)}`; },
     printQRs() { const cfg = state.data.config; $('#printSheet').innerHTML = `<div class="print-grid">${state.data.dining_tables.map(t => `<div class="qr-tent"><h2>${esc(cfg.logo_emoji)} ${esc(cfg.name)}</h2><div class="t-num">TABLE ${esc(t.name)}</div><img src="${this.qrUrl(t.name)}"><div>Scan to View Menu & Order</div></div>`).join('')}</div>`; setTimeout(() => window.print(), 250); },
-    openCustomer(tName) { $('#consoleApp').style.display = 'none'; $('#customerApp').classList.add('open'); CustomerApp.open(tName); },
+    openCustomer(tName) { $('#consoleApp').style.display = 'none'; $('#customerApp').classList.remove('fullscreen-qr'); $('#custTopBar').style.display = 'flex'; $('#customerApp').classList.add('open'); CustomerApp.open(tName); },
     backToConsole() { CustomerApp.stop(); $('#customerApp').classList.remove('open'); $('#consoleApp').style.display = 'flex'; },
     toggleVoice() { VoiceEngine.toggleMute(); render(); },
     testVoice() { VoiceEngine.test(effRole()); },
@@ -790,7 +790,7 @@
     if (location.hash.startsWith('#customer')) {
       const p = new URLSearchParams(location.hash.split('?')[1] || '');
       $('#loginScreen').classList.remove('open'); $('#consoleApp').style.display = 'none'; $('#customerApp').classList.add('open');
-      $('#custTopBar').style.display = 'none';
+      $('#custTopBar').style.display = 'none'; $('#customerApp').classList.add('fullscreen-qr');
       CustomerApp.open(p.get('table') || 'T-01'); return;
     }
     const sess = await API.getSession().catch(() => ({ authenticated: false }));

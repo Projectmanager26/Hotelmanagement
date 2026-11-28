@@ -1,16 +1,16 @@
 /**
- * Restaurant OS Pro v4.1 — Ultra-Fast Full-Screen Customer QR App
- * Features: Instant localStorage cache boot, Lazy 3D Viewer, Order Confirmation Popup,
- * Smart Polling, Filters, Variants & Add-ons, Upsells, Bilingual Toggle, Custom Services, Feedback
+ * Restaurant OS Pro v4.2 — Ultra-Fast, Zero-Interruption Customer QR App
+ * Fixes: Never interrupts typing/cart/modals during background sync; high-contrast Cart & Add-on modal with photos;
+ * Custom Geofence Out-of-Area Popup with multiple links; Multi-language switcher; Paid Custom Services; Table Name.
  */
 window.CustomerApp = (function() {
-  const CACHE_KEY = 'ros_v41_menu_cache';
+  const CACHE_KEY = 'ros_v42_menu_cache';
   const cState = {
     tableName: '',
     data: null,
     catId: null,
     filter: 'all',
-    altLang: false,
+    lang: 'en',
     cart: [],
     view: 'menu',
     fbRating: 5,
@@ -23,8 +23,29 @@ window.CustomerApp = (function() {
     return String(s || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
   }
   function money(n) { return (cState.data?.config?.currency || '₹') + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
-  function tName(obj) { return (cState.altLang && obj.name_alt) ? obj.name_alt : obj.name; }
-  function tDesc(obj) { return (cState.altLang && obj.description_alt) ? obj.description_alt : (obj.description || ''); }
+
+  function tName(obj) {
+    if (!obj) return '';
+    if (cState.lang === 'en') return obj.name || '';
+    if (obj.translations && obj.translations[cState.lang]?.name) return obj.translations[cState.lang].name;
+    if (cState.lang === 'hi' && obj.name_alt) return obj.name_alt;
+    return obj.name || '';
+  }
+  function tDesc(obj) {
+    if (!obj) return '';
+    if (cState.lang === 'en') return obj.description || '';
+    if (obj.translations && obj.translations[cState.lang]?.desc) return obj.translations[cState.lang].desc;
+    if (cState.lang === 'hi' && obj.description_alt) return obj.description_alt;
+    return obj.description || '';
+  }
+
+  function isUserBusy() {
+    const active = document.activeElement;
+    if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return true;
+    if (document.getElementById('custCartDrawer')?.classList.contains('open')) return true;
+    if (document.getElementById('modal')?.classList.contains('open')) return true;
+    return false;
+  }
 
   function renderSkeleton() {
     const screen = document.getElementById('phoneScreen');
@@ -54,29 +75,60 @@ window.CustomerApp = (function() {
       cState.tableName = fresh.table?.name || cState.tableName || 'T-01';
       document.documentElement.style.setProperty('--accent', fresh.config.accent_color || '#ff6b35');
       try { localStorage.setItem(CACHE_KEY, JSON.stringify(fresh)); } catch (e) {}
+
+      // CRITICAL FIX: Never wipe DOM while customer is typing, in cart, or in a modal!
+      if (silent && isUserBusy()) return;
       render();
     } catch (e) {
       if (!silent && !cState.data) {
-        document.getElementById('phoneScreen').innerHTML = `<div style="padding:36px;text-align:center"><h3>Unavailable</h3><p style="color:#666;margin-top:8px">${esc(e.message)}</p><button class="btn btn-primary btn-sm" style="margin-top:14px" onclick="CustomerApp.open('${esc(cState.tableName)}')">Retry</button></div>`;
+        document.getElementById('phoneScreen').innerHTML = `<div style="padding:36px;text-align:center;color:#1a1208"><h3>Unavailable</h3><p style="color:#666;margin-top:8px">${esc(e.message)}</p><button class="btn btn-primary btn-sm" style="margin-top:14px" onclick="CustomerApp.open('${esc(cState.tableName)}')">Retry</button></div>`;
       }
     }
+  }
+
+  function showGeoBlockedPopup(payload) {
+    const title = payload?.geo_block_title || cState.data?.config?.geo_block_title || 'Outside Dining Area';
+    const msg = payload?.geo_block_msg || cState.data?.config?.geo_block_msg || 'Table ordering is only available inside the restaurant.';
+    const links = Array.isArray(payload?.geo_links) && payload.geo_links.length
+      ? payload.geo_links
+      : (cState.data?.config?.geo_links || []);
+    const distLine = payload?.distance_m ? `<div style="background:rgba(255,71,87,.14);color:var(--red);padding:8px 12px;border-radius:10px;font-size:12.5px;font-weight:700;margin-bottom:12px">📍 You are ${payload.distance_m}m away (Allowed radius: ${payload.radius_m || 120}m)</div>` : '';
+
+    window.openModalPublic(
+      `📍 ${title}`,
+      'Geofence Protection Active',
+      `
+        ${distLine}
+        <p style="font-size:13.5px;line-height:1.5;margin-bottom:14px">${esc(msg)}</p>
+        ${links.length ? `<div style="display:flex;flex-direction:column;gap:8px">
+          ${links.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-block" style="text-decoration:none">${esc(l.emoji || '🔗')} ${esc(l.label)}</a>`).join('')}
+        </div>` : ''}
+      `,
+      `<button class="btn btn-ghost" onclick="closeModal()">Close</button>`
+    );
   }
 
   function render() {
     const d = cState.data; if (!d) return;
     const { config, table, categories, menu_items, custom_services, table_orders, kitchen_load } = d;
     const screen = document.getElementById('phoneScreen');
+    const langs = Array.isArray(config.languages) && config.languages.length
+      ? config.languages
+      : [{ code: 'en', label: 'English' }, { code: 'hi', label: config.second_lang_label || 'हिंदी' }];
+    const tableDisplay = table ? (table.display_name ? `${table.name} · ${table.display_name}` : table.name) : (cState.tableName || '—');
 
     const hero = `
       <div class="cust-hero">
         <div class="outlet">
           ${config.logo_path ? `<img src="${esc(config.logo_path)}" style="width:30px;height:30px;border-radius:8px;object-fit:cover">` : esc(config.logo_emoji)}
           <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(config.name)}</span>
-          <button onclick="CustomerApp.toggleLang()" style="background:rgba(255,255,255,.22);color:#fff;padding:3px 9px;border-radius:16px;font-size:11px;font-weight:800">${cState.altLang ? 'EN' : esc(config.second_lang_label || 'हिंदी')}</button>
+          <select onchange="CustomerApp.setLang(this.value)" style="background:rgba(255,255,255,.22);color:#fff;border:none;padding:4px 8px;border-radius:14px;font-size:11px;font-weight:800;outline:none">
+            ${langs.map(l => `<option value="${esc(l.code)}" style="color:#111" ${cState.lang===l.code?'selected':''}>🌐 ${esc(l.label)}</option>`).join('')}
+          </select>
         </div>
         <div class="meta">
-          Table <span class="pill">${esc(table?.name || cState.tableName || '—')}</span>
-          <span style="font-size:11px">⏱ ~${kitchen_load?.est_wait_mins || 15}m wait</span>
+          Table <span class="pill">${esc(tableDisplay)}</span>
+          <span style="font-size:11px">⏱ ~${kitchen_load?.est_wait_mins || 15}m</span>
           <button onclick="CustomerApp.ping('waiter','Call Waiter')" style="margin-left:auto;background:rgba(255,255,255,.25);color:#fff;padding:4px 10px;border-radius:20px;font-size:11px;font-weight:800">🔔 Waiter</button>
         </div>
       </div>
@@ -95,7 +147,7 @@ window.CustomerApp = (function() {
       screen.innerHTML = `${hero}
         <div class="cust-body" style="padding-bottom:80px">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-            <b style="font-size:15px">Table ${esc(table?.name || cState.tableName)} Orders</b>
+            <b style="font-size:15px">Table ${esc(tableDisplay)} Orders</b>
             <button class="btn btn-primary btn-xs" onclick="CustomerApp.setView('menu')">+ Order More</button>
           </div>
           ${table_orders.length ? table_orders.map(o => {
@@ -107,7 +159,7 @@ window.CustomerApp = (function() {
               rejected: ['Rejected by Kitchen', '#ef4444']
             };
             const [stLabel, stCol] = stMap[o.status] || [o.status, '#666'];
-            return `<div style="background:#fff;border:1px solid #ede5d8;border-radius:16px;padding:14px;margin-bottom:12px">
+            return `<div style="background:#fff;border:1px solid #ede5d8;border-radius:16px;padding:14px;margin-bottom:12px;color:#1a1208">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
                 <b>${esc(o.order_code)}</b>
                 <span style="background:${stCol};color:#fff;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:800">${stLabel}</span>
@@ -115,7 +167,7 @@ window.CustomerApp = (function() {
               ${o.chef_message ? `<div style="background:#eff6ff;color:#1d4ed8;padding:8px 10px;border-radius:9px;font-size:12px;margin-bottom:8px">👨‍🍳 <b>Chef:</b> ${esc(o.chef_message)}</div>` : ''}
               ${o.status === 'rejected' && o.rejected_reason ? `<div style="background:#fef2f2;color:#b91c1c;padding:8px 10px;border-radius:9px;font-size:12px;margin-bottom:8px">❌ <b>Reason:</b> ${esc(o.rejected_reason)}</div>` : ''}
               ${(o.items || []).map(i => `<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;color:#5e503f">
-                <span>${esc(i.emoji)} ${esc(i.name)} ${i.variant?'('+esc(i.variant)+')':''} × ${i.qty}</span>
+                <span>${esc(i.emoji || '🍽️')} ${esc(i.name)} ${i.variant?'('+esc(i.variant)+')':''} × ${i.qty}</span>
                 <b>${money(i.price * i.qty)}</b>
               </div>`).join('')}
               <div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px dashed #ddd;font-weight:800">
@@ -134,12 +186,18 @@ window.CustomerApp = (function() {
     if (cState.view === 'services') {
       screen.innerHTML = `${hero}
         <div class="cust-body">
-          <b style="font-size:15px;display:block;margin-bottom:4px">Quick Table Services</b>
-          <p style="font-size:12px;color:#7a6c5d;margin-bottom:12px">Tap any button to instantly alert your waiter</p>
+          <b style="font-size:15px;display:block;margin-bottom:4px;color:#1a1208">Quick Table Services</b>
+          <p style="font-size:12px;color:#7a6c5d;margin-bottom:12px">Tap any service to alert your waiter (paid services show their charge)</p>
           <div class="svc-grid">
             <button class="svc-btn" onclick="CustomerApp.ping('waiter','Call Waiter')">🔔 Call Waiter</button>
             ${config.show_request_bill_btn ? `<button class="svc-btn" onclick="CustomerApp.ping('bill','Request Bill')">💳 Request Bill</button>` : ''}
-            ${custom_services.map(s => `<button class="svc-btn" onclick="CustomerApp.ping('custom','${esc(s.label)}')">${esc(s.emoji)} ${esc(s.label)}</button>`).join('')}
+            ${custom_services.map(s => {
+              const p = Number(s.price || 0);
+              return `<button class="svc-btn" style="flex-direction:column;gap:3px;padding:12px 8px" onclick="CustomerApp.tapService('${s.id}','${esc(s.label)}',${p})">
+                <span>${esc(s.emoji || '🛎️')} ${esc(s.label)}</span>
+                <small style="font-size:10.5px;color:${p>0?'var(--accent)':'#10b981'};font-weight:800">${p > 0 ? money(p) : 'Free'}</small>
+              </button>`;
+            }).join('')}
           </div>
         </div>${nav}`;
       return;
@@ -148,7 +206,7 @@ window.CustomerApp = (function() {
     if (cState.view === 'feedback') {
       screen.innerHTML = `${hero}
         <div class="cust-body">
-          <div style="background:#fff;border:1px solid #ede5d8;border-radius:18px;padding:20px;text-align:center">
+          <div style="background:#fff;border:1px solid #ede5d8;border-radius:18px;padding:20px;text-align:center;color:#1a1208">
             <h4 style="font-size:17px;font-weight:900;margin-bottom:4px">How was your experience?</h4>
             <p style="font-size:12px;color:#7a6c5d;margin-bottom:14px">Your feedback goes straight to the restaurant owner</p>
             <div style="display:flex;justify-content:center;gap:6px;margin-bottom:14px">
@@ -178,7 +236,7 @@ window.CustomerApp = (function() {
       ${hero}
       ${config.kitchen_paused ? `<div style="background:#fef2f2;color:#b91c1c;padding:9px 14px;font-size:12px;font-weight:700;text-align:center">⏸️ ${esc(config.kitchen_pause_msg)}</div>` : ''}
       <div class="cat-scroll">
-        ${categories.map(c => `<button class="cat-pill ${c.id===activeCat?.id && cState.filter==='all'?'active':''}" onclick="CustomerApp.selectCat('${c.id}')">${esc(c.emoji)} ${esc(tName(c))}</button>`).join('')}
+        ${categories.map(c => `<button class="cat-pill ${c.id===activeCat?.id && cState.filter==='all'?'active':''}" onclick="CustomerApp.selectCat('${c.id}')">${esc(c.emoji || '🍽️')} ${esc(tName(c))}</button>`).join('')}
       </div>
       <div class="filter-bar">
         ${[['all','All'],['veg','🟢 Veg'],['jain','🟡 Jain'],['nonveg','🔴 Non-Veg'],['special','⭐ Specials'],['spicy','🌶️ Spicy']].map(([k,l]) => `
@@ -193,8 +251,8 @@ window.CustomerApp = (function() {
         ${items.map(m => {
           const qtyInCart = cState.cart.filter(l => l.id === m.id).reduce((s, l) => s + l.qty, 0);
           return `<div class="menu-item-c" onclick="CustomerApp.tapDish('${m.id}')">
-            <div class="mi-emoji">${m.photo_path ? `<img src="${esc(m.photo_path)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:12px">` : esc(m.emoji)}</div>
-            <div style="flex:1;min-width:0">
+            <div class="mi-emoji">${m.photo_path ? `<img src="${esc(m.photo_path)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:12px">` : esc(m.emoji || '🍛')}</div>
+            <div style="flex:1;min-width:0;color:#1a1208">
               <div style="font-weight:800;font-size:13.5px;display:flex;align-items:center;gap:5px">
                 <span class="veg-dot ${esc(m.dietary)}"></span>
                 <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(tName(m))}</span>
@@ -214,10 +272,10 @@ window.CustomerApp = (function() {
       </div>
       ${cartCount ? `<div class="cart-bar"><button class="cb-btn" onclick="CustomerApp.openCart()"><span>🛒 View Cart (${cartCount})</span><span>${money(cartSub)}</span></button></div>` : ''}
       <div class="cart-drawer" id="custCartDrawer" onclick="if(event.target===this)CustomerApp.closeCart()">
-        <div class="cart-panel">
+        <div class="cart-panel" style="color:#1a1208">
           <div style="padding:16px 20px 10px;border-bottom:1px solid #ede5d8;display:flex;justify-content:space-between;align-items:center">
-            <h4 style="font-size:16px;font-weight:800">Table ${esc(table?.name || cState.tableName)} Cart</h4>
-            <button onclick="CustomerApp.closeCart()" style="font-size:20px;color:#7a6c5d">✕</button>
+            <h4 style="font-size:16px;font-weight:800;color:#1a1208">🛒 Table ${esc(tableDisplay)} Cart</h4>
+            <button onclick="CustomerApp.closeCart()" style="font-size:20px;color:#1a1208;padding:4px 8px">✕</button>
           </div>
           <div style="padding:10px 20px;overflow-y:auto;flex:1" id="custCartBody"></div>
           <div style="padding:14px 20px 18px;border-top:1px solid #ede5d8" id="custCartFoot"></div>
@@ -241,30 +299,32 @@ window.CustomerApp = (function() {
 
     document.getElementById('custCartBody').innerHTML = `
       ${cState.cart.map((l, idx) => `
-        <div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #f2ebe1">
-          <span style="font-size:20px">${esc(l.emoji)}</span>
-          <div style="flex:1">
-            <b style="font-size:13px;display:block">${esc(l.name)} ${l.variant?'('+esc(l.variant)+')':''}</b>
-            ${l.addons?.length?`<div style="font-size:10.5px;color:#7a6c5d">+ ${l.addons.map(esc).join(', ')}</div>`:''}
-            <small>${money(l.price)}</small>
+        <div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #f2ebe1;color:#1a1208">
+          <div style="width:42px;height:42px;border-radius:10px;background:#fff4e6;display:grid;place-items:center;font-size:22px;overflow:hidden;flex:none">
+            ${l.photo_path ? `<img src="${esc(l.photo_path)}" style="width:100%;height:100%;object-fit:cover">` : esc(l.emoji || '🍛')}
           </div>
-          <button onclick="CustomerApp.qty(${idx},-1)" style="width:28px;height:28px;border-radius:8px;background:#f4ede3;font-weight:800">−</button>
-          <b>${l.qty}</b>
-          <button onclick="CustomerApp.qty(${idx},1)" style="width:28px;height:28px;border-radius:8px;background:#f4ede3;font-weight:800">+</button>
+          <div style="flex:1;min-width:0">
+            <b style="font-size:13.5px;display:block;color:#1a1208">${esc(l.name)} ${l.variant?'('+esc(l.variant)+')':''}</b>
+            ${l.addons?.length?`<div style="font-size:11px;color:#7a6c5d">+ ${l.addons.map(esc).join(', ')}</div>`:''}
+            <small style="color:var(--accent);font-weight:700">${money(l.price)}</small>
+          </div>
+          <button onclick="CustomerApp.qty(${idx},-1)" style="width:30px;height:30px;border-radius:8px;background:#f4ede3;color:#1a1208;font-weight:900;font-size:16px">−</button>
+          <b style="min-width:20px;text-align:center;color:#1a1208">${l.qty}</b>
+          <button onclick="CustomerApp.qty(${idx},1)" style="width:30px;height:30px;border-radius:8px;background:#f4ede3;color:#1a1208;font-weight:900;font-size:16px">+</button>
         </div>
       `).join('')}
-      ${upsells.length ? `<div style="margin-top:12px;background:#fff8ed;border-radius:12px;padding:10px">
+      ${upsells.length ? `<div style="margin-top:12px;background:#fff8ed;border:1px solid #fde68a;border-radius:12px;padding:10px;color:#1a1208">
         <div style="font-size:11px;font-weight:800;color:#b45309;margin-bottom:6px">✨ PAIRS WELL WITH</div>
-        ${upsells.map(u => `<div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0;font-size:12.5px">
-          <span>${esc(u.emoji)} ${esc(tName(u))} · <b>${money(u.price)}</b></span>
+        ${upsells.map(u => `<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;font-size:12.5px">
+          <span style="display:flex;align-items:center;gap:6px">${u.photo_path?`<img src="${esc(u.photo_path)}" style="width:24px;height:24px;border-radius:6px;object-fit:cover">`:esc(u.emoji || '🍽️')} <span>${esc(tName(u))} · <b>${money(u.price)}</b></span></span>
           <button class="btn btn-primary btn-xs" onclick="CustomerApp.quickAdd('${u.id}')">+ Add</button>
         </div>`).join('')}
       </div>` : ''}
     `;
 
     document.getElementById('custCartFoot').innerHTML = `
-      <div style="display:flex;justify-content:space-between;font-weight:900;font-size:16px;margin-bottom:10px"><span>Total</span><span style="color:var(--accent)">${money(sub)}</span></div>
-      <input id="custNotes" value="${esc(cState.pendingNotes)}" placeholder="Cooking notes (optional)..." style="width:100%;padding:9px;border:1px solid #ddd;border-radius:9px;margin-bottom:10px;background:#faf7f2;color:#1a1208">
+      <div style="display:flex;justify-content:space-between;font-weight:900;font-size:16px;margin-bottom:10px;color:#1a1208"><span>Total</span><span style="color:var(--accent)">${money(sub)}</span></div>
+      <input id="custNotes" value="${esc(cState.pendingNotes)}" oninput="CustomerApp.setNotes(this.value)" placeholder="Cooking notes (optional)..." style="width:100%;padding:10px;border:1px solid #d6cdc0;border-radius:10px;margin-bottom:10px;background:#faf7f2;color:#1a1208">
       <button class="btn btn-primary btn-block" onclick="CustomerApp.openConfirmOrder()">Review & Confirm Order →</button>
     `;
   }
@@ -272,7 +332,7 @@ window.CustomerApp = (function() {
   function getGPS() {
     return new Promise((resolve) => {
       if (!navigator.geolocation) return resolve({});
-      navigator.geolocation.getCurrentPosition(p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }), () => resolve({}), { enableHighAccuracy: true, timeout: 6000 });
+      navigator.geolocation.getCurrentPosition(p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }), () => resolve({}), { enableHighAccuracy: true, timeout: 7000 });
     });
   }
 
@@ -299,8 +359,9 @@ window.CustomerApp = (function() {
     setView(v) { cState.view = v; render(); },
     selectCat(id) { cState.catId = id; cState.filter = 'all'; render(); },
     setFilter(f) { cState.filter = f; render(); },
-    toggleLang() { cState.altLang = !cState.altLang; render(); },
+    setLang(l) { cState.lang = l; render(); },
     setRating(n) { cState.fbRating = n; render(); },
+    setNotes(v) { cState.pendingNotes = v; },
     view3D(src, name) {
       ensureModelViewer();
       window.openModalPublic(`🧊 3D Preview: ${name}`, 'Drag to rotate · Pinch to zoom', `
@@ -314,15 +375,21 @@ window.CustomerApp = (function() {
       if (!hasCustom) return this.quickAdd(id);
 
       window.openModalPublic(tName(m), `Customize your dish · Base ${money(m.price)}`, `
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:10px;background:var(--surface-2);border-radius:12px">
+          <div style="width:52px;height:52px;border-radius:10px;background:var(--surface);display:grid;place-items:center;font-size:26px;overflow:hidden;flex:none">
+            ${m.photo_path ? `<img src="${esc(m.photo_path)}" style="width:100%;height:100%;object-fit:cover">` : esc(m.emoji || '🍛')}
+          </div>
+          <div><b style="font-size:14px">${esc(tName(m))}</b><div class="cell-sub">${esc(tDesc(m))}</div></div>
+        </div>
         ${m.variants?.length ? `<div class="field"><label>Choose Variant</label>
-          ${m.variants.map((v, i) => `<label style="display:flex;align-items:center;gap:8px;padding:8px;background:var(--surface-2);border-radius:8px;margin-bottom:5px;cursor:pointer">
+          ${m.variants.map((v, i) => `<label style="display:flex;align-items:center;gap:8px;padding:9px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:9px;margin-bottom:6px;cursor:pointer">
             <input type="radio" name="cvVar" value="${esc(v.name)}" data-delta="${v.price_delta||0}" ${i===0?'checked':''}>
-            <span style="flex:1">${esc(v.name)}</span><b>${v.price_delta>0?'+'+money(v.price_delta):'Included'}</b>
+            <span style="flex:1;font-weight:600">${esc(v.name)}</span><b style="color:var(--accent)">${v.price_delta>0?'+'+money(v.price_delta):'Included'}</b>
           </label>`).join('')}</div>` : ''}
         ${m.addons?.length ? `<div class="field"><label>Optional Paid Add-ons</label>
-          ${m.addons.map(a => `<label style="display:flex;align-items:center;gap:8px;padding:8px;background:var(--surface-2);border-radius:8px;margin-bottom:5px;cursor:pointer">
+          ${m.addons.map(a => `<label style="display:flex;align-items:center;gap:8px;padding:9px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:9px;margin-bottom:6px;cursor:pointer">
             <input type="checkbox" class="cvAdd" value="${esc(a.name)}" data-price="${a.price||0}">
-            <span style="flex:1">${esc(a.name)}</span><b>+${money(a.price)}</b>
+            <span style="flex:1;font-weight:600">${esc(a.name)}</span><b style="color:var(--accent)">+${money(a.price)}</b>
           </label>`).join('')}</div>` : ''}
       `, `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
           <button class="btn btn-primary" onclick="CustomerApp.confirmCustom('${m.id}')">Add to Cart</button>`);
@@ -339,7 +406,7 @@ window.CustomerApp = (function() {
       const key = `${id}|${variant}|${addons.join(',')}`;
       const ex = cState.cart.find(l => l.key === key);
       if (ex) ex.qty++;
-      else cState.cart.push({ key, id: m.id, name: tName(m), emoji: m.emoji, variant, addons, price: unitPrice, qty: 1 });
+      else cState.cart.push({ key, id: m.id, name: tName(m), emoji: m.emoji, photo_path: m.photo_path || '', variant, addons, price: unitPrice, qty: 1 });
       closeModal(); render();
     },
     quickAdd(id) {
@@ -347,28 +414,31 @@ window.CustomerApp = (function() {
       const key = `${id}||`;
       const ex = cState.cart.find(l => l.key === key);
       if (ex) ex.qty++;
-      else cState.cart.push({ key, id: m.id, name: tName(m), emoji: m.emoji, variant: '', addons: [], price: Number(m.price), qty: 1 });
-      render();
-      if (document.getElementById('custCartDrawer')?.classList.contains('open')) renderCart();
+      else cState.cart.push({ key, id: m.id, name: tName(m), emoji: m.emoji, photo_path: m.photo_path || '', variant: '', addons: [], price: Number(m.price), qty: 1 });
+      const wasCartOpen = document.getElementById('custCartDrawer')?.classList.contains('open');
+      if (wasCartOpen) renderCart();
+      else render();
     },
     openCart() { document.getElementById('custCartDrawer')?.classList.add('open'); renderCart(); },
-    closeCart() { document.getElementById('custCartDrawer')?.classList.remove('open'); },
+    closeCart() { document.getElementById('custCartDrawer')?.classList.remove('open'); render(); },
     qty(idx, d) {
       cState.cart[idx].qty += d;
       if (cState.cart[idx].qty <= 0) cState.cart.splice(idx, 1);
-      if (!cState.cart.length) { this.closeCart(); render(); } else { renderCart(); render(); }
+      if (!cState.cart.length) { this.closeCart(); } else { renderCart(); }
     },
     openConfirmOrder() {
-      cState.pendingNotes = document.getElementById('custNotes')?.value || '';
+      const notesEl = document.getElementById('custNotes');
+      if (notesEl) cState.pendingNotes = notesEl.value;
       const sub = cState.cart.reduce((s, l) => s + l.price * l.qty, 0);
-      const tLabel = cState.data?.table?.name || cState.tableName;
+      const t = cState.data?.table;
+      const tLabel = t ? (t.display_name ? `${t.name} (${t.display_name})` : t.name) : cState.tableName;
       window.openModalPublic(
         'Confirm Your Order',
         `Table ${tLabel} · Sending directly to Kitchen`,
         `
           <div style="background:var(--surface-2);border-radius:12px;padding:12px;margin-bottom:12px">
-            ${cState.cart.map(l => `<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:13px">
-              <span><b>${l.qty}×</b> ${esc(l.emoji)} ${esc(l.name)} ${l.variant?'('+esc(l.variant)+')':''}</span>
+            ${cState.cart.map(l => `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:13px">
+              <span><b>${l.qty}×</b> ${esc(l.emoji || '🍛')} ${esc(l.name)} ${l.variant?'('+esc(l.variant)+')':''}</span>
               <b>${money(l.price * l.qty)}</b>
             </div>`).join('')}
             <div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-weight:900;font-size:15px">
@@ -388,7 +458,7 @@ window.CustomerApp = (function() {
       const btn = document.getElementById('placeOrdBtn');
       const errEl = document.getElementById('confirmErr');
       if (errEl) errEl.style.display = 'none';
-      if (btn) { btn.disabled = true; btn.textContent = 'Sending to Kitchen...'; }
+      if (btn) { btn.disabled = true; btn.textContent = 'Verifying location & sending...'; }
       try {
         const gps = cState.data.config.geo_enabled ? await getGPS() : {};
         await API.placeOrder({
@@ -400,19 +470,35 @@ window.CustomerApp = (function() {
         cState.cart = [];
         cState.pendingNotes = '';
         closeModal();
-        this.closeCart();
+        document.getElementById('custCartDrawer')?.classList.remove('open');
         cState.view = 'orders';
         window.showToast('✅ Order sent to kitchen!');
         await load(true);
+        render();
       } catch (e) {
+        if (e.payload && e.payload.code === 'GEO_BLOCKED') {
+          closeModal();
+          showGeoBlockedPopup(e.payload);
+          return;
+        }
         if (errEl) { errEl.textContent = '⚠️ ' + e.message; errEl.style.display = 'block'; }
         window.showToast(e.message);
         if (btn) { btn.disabled = false; btn.textContent = '✅ Confirm & Send Order'; }
       }
     },
-    async ping(type, label) {
+    tapService(id, label, price) {
+      if (price > 0) {
+        window.openModalPublic('Confirm Paid Service', `${label} · Charge: ${money(price)}`,
+          `<p style="font-size:13.5px">This additional service has a charge of <b>${money(price)}</b>. Send request to your waiter?</p>`,
+          `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="closeModal();CustomerApp.ping('custom','${esc(label)}','${id}')">Confirm (${money(price)})</button>`
+        );
+      } else {
+        this.ping('custom', label, id);
+      }
+    },
+    async ping(type, label, serviceId = null) {
       try {
-        await API.sendPing({ table_name: cState.tableName, ping_type: type, label });
+        await API.sendPing({ table_name: cState.tableName, ping_type: type, label, service_id: serviceId });
         window.showToast(`✅ ${label} sent!`);
       } catch (e) { window.showToast(e.message); }
     },

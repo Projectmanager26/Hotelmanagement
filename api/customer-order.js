@@ -12,8 +12,6 @@ module.exports = async (req, res) => {
     }
 
     const itemIds = [...new Set(items.map(i => i.id))];
-
-    // Parallel fetch: config + table + requested menu items in 1 round-trip
     const [cfgRes, tableRes, dbItemsRes] = await Promise.all([
       db.from('restaurant_config').select('*').eq('id', 1).single(),
       db.from('dining_tables').select('*').ilike('name', String(table_name || '').trim()).maybeSingle(),
@@ -31,18 +29,31 @@ module.exports = async (req, res) => {
     }
     if (!table) return res.status(404).json({ error: 'No tables configured in restaurant.' });
 
-    // Rate limit: max 3 orders per 20s per table/IP
     const rl = await checkRateLimit(`order:${table.id}:${ip}`, 3, 20);
     if (!rl.allowed) return res.status(429).json({ error: `Please wait ${rl.retryAfter}s before sending another order.` });
 
-    // Server-side GPS geofencing
+    // Server-side GPS geofencing with custom popup payload
     if (cfg.geo_enabled) {
       if (typeof lat !== 'number' || typeof lng !== 'number') {
-        return res.status(403).json({ error: 'Please allow GPS location access to order at this table.' });
+        return res.status(403).json({
+          code: 'GEO_BLOCKED',
+          error: 'Location access is required to order at this table.',
+          geo_block_title: cfg.geo_block_title || 'Location Required',
+          geo_block_msg: cfg.geo_block_msg || 'Please enable GPS location to order inside the restaurant.',
+          geo_links: cfg.geo_links || []
+        });
       }
       const dist = haversineMeters(lat, lng, cfg.geo_lat, cfg.geo_lng);
       if (dist > cfg.geo_radius_m) {
-        return res.status(403).json({ error: `You are ${Math.round(dist)}m away. Must be within ${cfg.geo_radius_m}m of the restaurant.` });
+        return res.status(403).json({
+          code: 'GEO_BLOCKED',
+          distance_m: Math.round(dist),
+          radius_m: cfg.geo_radius_m,
+          error: `You are ${Math.round(dist)}m away (allowed: ${cfg.geo_radius_m}m).`,
+          geo_block_title: cfg.geo_block_title || 'You Are Outside Our Dining Area',
+          geo_block_msg: cfg.geo_block_msg || 'Table ordering is only available inside the restaurant.',
+          geo_links: cfg.geo_links || []
+        });
       }
     }
 
@@ -78,7 +89,7 @@ module.exports = async (req, res) => {
       maxPrep = Math.max(maxPrep, real.prep_mins || 15);
       subtotal += unitPrice * qty;
       verifiedItems.push({
-        id: real.id, name: real.name, emoji: real.emoji,
+        id: real.id, name: real.name, emoji: real.emoji, photo_path: real.photo_path || '',
         variant: variantLabel, addons: chosenAddons, price: unitPrice, qty, checked: false
       });
 
@@ -88,10 +99,11 @@ module.exports = async (req, res) => {
       }
     }
 
+    const fullTableName = table.display_name ? `${table.name} (${table.display_name})` : table.name;
     const order_code = 'ORD-' + Math.floor(1000 + Math.random() * 9000);
     const [createdRes] = await Promise.all([
       db.from('orders').insert({
-        order_code, table_id: table.id, table_name: table.name, table_zone: table.zone || 'Main Hall',
+        order_code, table_id: table.id, table_name: fullTableName, table_zone: table.zone || 'Main Hall',
         items: verifiedItems, subtotal, total: subtotal, status: 'new',
         notes: cleanText(notes, 200), source: 'qr', target_prep_mins: maxPrep
       }).select().single(),

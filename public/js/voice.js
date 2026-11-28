@@ -1,64 +1,130 @@
 /**
- * Kitchen Bell Chime (Web Audio API) + Voice Output (Web Speech API)
+ * Restaurant OS Pro v4.2 — Rock-Solid 3x Repeating Bell + Voice Engine
+ * Auto-unlocks audio on first tap/click, fixes Chrome speechSynthesis hang, repeats 3 times clearly.
  */
 window.VoiceEngine = (function() {
   let muted = localStorage.getItem('ros_v4_muted') === 'true';
-  let rate = parseFloat(localStorage.getItem('ros_v4_rate') || '1.05');
+  let rate = parseFloat(localStorage.getItem('ros_v4_rate') || '1.0');
+  let audioCtx = null;
+  let repeatTimers = [];
+  let voices = [];
+
+  function loadVoices() {
+    if ('speechSynthesis' in window) {
+      voices = window.speechSynthesis.getVoices() || [];
+    }
+  }
+  loadVoices();
+  if ('speechSynthesis' in window && window.speechSynthesis.onvoiceschanged !== undefined) {
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+  }
+
+  // Unlock AudioContext & SpeechSynthesis on first user interaction
+  function unlock() {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) {}
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.resume();
+        loadVoices();
+      } catch (e) {}
+    }
+  }
+  ['click', 'touchstart', 'keydown'].forEach(ev => window.addEventListener(ev, unlock, { passive: true }));
 
   function playBell() {
     if (muted) return;
     try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(1046.5, ctx.currentTime); // C6 sharp bell
-      osc.frequency.exponentialRampToValueAtTime(1318.5, ctx.currentTime + 0.09);
-      gain.gain.setValueAtTime(0.35, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.55);
+      osc.frequency.setValueAtTime(1046.5, now);
+      osc.frequency.exponentialRampToValueAtTime(1318.5, now + 0.1);
+      gain.gain.setValueAtTime(0.4, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
       osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.55);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.55);
     } catch (e) {}
   }
 
-  function speak(text) {
+  function stopAll() {
+    repeatTimers.forEach(t => clearTimeout(t));
+    repeatTimers = [];
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (e) {}
+    }
+  }
+
+  function speakOnce(text, onDone) {
+    if (muted || !('speechSynthesis' in window)) { onDone && onDone(); return; }
+    try {
+      window.speechSynthesis.resume();
+      const u = new SpeechSynthesisUtterance(text);
+      const preferred = voices.find(v => /en-IN|en_IN/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang));
+      if (preferred) u.voice = preferred;
+      u.rate = rate;
+      u.pitch = 1.0;
+      u.volume = 1.0;
+      u.onend = () => onDone && onDone();
+      u.onerror = () => onDone && onDone();
+      window.speechSynthesis.speak(u);
+    } catch (e) { onDone && onDone(); }
+  }
+
+  // Speak 3 times sequentially with bell chime before first & short pause between repeats
+  function speakRepeat(text, times = 3) {
     if (muted) return;
+    stopAll();
     playBell();
-    if (!('speechSynthesis' in window)) return;
-    setTimeout(() => {
-      try {
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(text);
-        u.rate = rate;
-        u.volume = 1.0;
-        window.speechSynthesis.speak(u);
-      } catch (e) {}
-    }, 320);
+    let count = 0;
+    function next() {
+      if (muted || count >= times) return;
+      count++;
+      if (count > 1) playBell();
+      const t = setTimeout(() => {
+        speakOnce(text, () => {
+          if (count < times && !muted) {
+            const pause = setTimeout(next, 900);
+            repeatTimers.push(pause);
+          }
+        });
+      }, 320);
+      repeatTimers.push(t);
+    }
+    next();
   }
 
   return {
     isMuted: () => muted,
+    stop: stopAll,
     toggleMute: () => {
       muted = !muted;
       localStorage.setItem('ros_v4_muted', String(muted));
-      if (muted && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+      if (muted) stopAll();
+      else unlock();
       return muted;
     },
-    announceNewOrder: (table, items) => {
+    announceNewOrder: (tableLabel, items) => {
       const summary = (items || []).map(i => `${i.qty} ${i.name}`).join(', ');
-      speak(`New order for Table ${table}. ${summary}.`);
+      speakRepeat(`Attention Chef! New order for Table ${tableLabel}. ${summary}.`, 3);
     },
-    announceOrderReady: (table, code) => {
-      speak(`Order ${code} is ready! Please deliver to Table ${table}.`);
+    announceOrderReady: (tableLabel, code) => {
+      speakRepeat(`Attention Waiter! Order ${code} is ready for Table ${tableLabel}.`, 3);
     },
-    announcePing: (table, label) => {
-      speak(`Table ${table} requested ${label}.`);
+    announcePing: (tableLabel, label) => {
+      speakRepeat(`Table ${tableLabel} requested ${label}.`, 3);
     },
     test: (role) => {
+      unlock();
       const was = muted; muted = false;
-      speak(`Bell and voice alerts active for ${role}. Order ready for Table T 0 1.`);
+      speakRepeat(`Bell and 3 time voice alert active for ${role}. Order ready for Table T 0 1.`, 1);
       muted = was;
     }
   };

@@ -73,6 +73,10 @@ module.exports = async (req, res) => {
 
       // ---- CHEF REJECT ORDER (with optional reason + accountability log) ----
       if (action === 'rejectOrder') {
+        if (user.role === 'chef') {
+          const { data: cfg } = await db.from('restaurant_config').select('chef_can_reject').eq('id', 1).single();
+          if (cfg && cfg.chef_can_reject === false) return res.status(403).json({ error: 'Order rejection is disabled by Admin.' });
+        }
         const reason = cleanText(payload.reason || 'Unavailable right now', 240);
         const { data, error } = await db.from('orders').update({
           status: 'rejected',
@@ -195,6 +199,7 @@ module.exports = async (req, res) => {
         const rec = {
           name: cleanText(payload.name, 60),
           name_alt: cleanText(payload.name_alt, 60),
+          translations: payload.translations && typeof payload.translations === 'object' ? payload.translations : {},
           emoji: cleanText(payload.emoji || '🍽️', 4)
         };
         if (payload.id) await db.from('categories').update(rec).eq('id', payload.id);
@@ -222,6 +227,7 @@ module.exports = async (req, res) => {
           name_alt: cleanText(payload.name_alt, 90),
           description: cleanText(payload.description, 220),
           description_alt: cleanText(payload.description_alt, 220),
+          translations: payload.translations && typeof payload.translations === 'object' ? payload.translations : {},
           price: Math.max(0, Number(payload.price) || 0),
           emoji: cleanText(payload.emoji || '🍛', 4),
           photo_path: cleanText(payload.photo_path, 400),
@@ -253,6 +259,7 @@ module.exports = async (req, res) => {
         if (count >= (cfg?.max_tables || 40)) return res.status(403).json({ error: `Table limit reached (${cfg.max_tables}).` });
         await db.from('dining_tables').insert({
           name: cleanText(payload.name, 20),
+          display_name: cleanText(payload.display_name, 50),
           seats: Math.max(1, parseInt(payload.seats, 10) || 4),
           zone: cleanText(payload.zone || 'Main Hall', 40)
         });
@@ -267,6 +274,7 @@ module.exports = async (req, res) => {
         await db.from('custom_services').insert({
           label: cleanText(payload.label, 40),
           emoji: cleanText(payload.emoji || '🛎️', 4),
+          price: Math.max(0, Number(payload.price) || 0),
           active: true,
           sort_order: 99
         });
@@ -285,7 +293,10 @@ module.exports = async (req, res) => {
           geo_lat: Number(payload.geo_lat) || 0,
           geo_lng: Number(payload.geo_lng) || 0,
           geo_radius_m: Math.max(10, parseInt(payload.geo_radius_m, 10) || 120),
-          geo_enabled: Boolean(payload.geo_enabled)
+          geo_enabled: Boolean(payload.geo_enabled),
+          geo_block_title: cleanText(payload.geo_block_title || 'You Are Outside Our Dining Area', 100),
+          geo_block_msg: cleanText(payload.geo_block_msg || 'Table ordering is only available inside the restaurant.', 300),
+          geo_links: Array.isArray(payload.geo_links) ? payload.geo_links.slice(0, 10) : []
         }).eq('id', 1);
         return res.status(200).json({ ok: true });
       }
@@ -302,11 +313,17 @@ module.exports = async (req, res) => {
           accent_color: cleanText(payload.accent_color || '#ff6b35', 16),
           currency: cleanText(payload.currency || '₹', 4),
           second_lang_label: cleanText(payload.second_lang_label || 'हिंदी', 20),
-          show_request_bill_btn: Boolean(payload.show_request_bill_btn)
+          show_request_bill_btn: Boolean(payload.show_request_bill_btn),
+          ...(payload.chef_can_reject !== undefined ? { chef_can_reject: Boolean(payload.chef_can_reject) } : {}),
+          ...(Array.isArray(payload.languages) && payload.languages.length ? { languages: payload.languages } : {})
         }).eq('id', 1);
         return res.status(200).json({ ok: true });
       }
 
+      if (action === 'toggleChefReject') {
+        await db.from('restaurant_config').update({ chef_can_reject: Boolean(payload.val) }).eq('id', 1);
+        return res.status(200).json({ ok: true });
+      }
       if (action === 'toggleRole') {
         const { data: cfg } = await db.from('restaurant_config').select('role_config').eq('id', 1).single();
         const rc = { ...(cfg.role_config || {}), [payload.key]: Boolean(payload.val) };

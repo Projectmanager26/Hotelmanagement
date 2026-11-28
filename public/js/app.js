@@ -141,6 +141,8 @@
       ${order.notes ? `<div style="margin-top:8px;color:var(--amber)">📝 ${esc(order.notes)}</div>` : ''}
     `;
     $('#cpMsg').value = '';
+    const rejBtn = $('#chefPopup .btn-danger');
+    if (rejBtn) rejBtn.style.display = (effRole()==='chef' && state.data?.config?.chef_can_reject === false) ? 'none' : 'inline-flex';
     $('#chefPopup').classList.add('open');
   }
 
@@ -508,12 +510,15 @@
         <div class="card-body">
           <div class="form-row"><div class="field"><label>Latitude</label><input id="gLat" type="number" step="0.000001" value="${cfg.geo_lat}"></div><div class="field"><label>Longitude</label><input id="gLng" type="number" step="0.000001" value="${cfg.geo_lng}"></div></div>
           <div class="form-row"><div class="field"><label>Allowed Radius (meters)</label><input id="gRad" type="number" value="${cfg.geo_radius_m}"></div><div class="setting-row" style="border:none"><div class="txt"><b>Enforce Geofencing</b></div><label class="switch"><input type="checkbox" id="gEn" ${cfg.geo_enabled?'checked':''}><span class="slider"></span></label></div></div>
-          <button class="btn btn-primary btn-sm" onclick="App.saveGeo()">Save Geofence</button>
+          <div class="field"><label>Out-of-Area Popup Title</label><input id="gTitle" value="${esc(cfg.geo_block_title || 'You Are Outside Our Dining Area')}"></div>
+          <div class="field"><label>Out-of-Area Custom Message</label><textarea id="gMsg" rows="2">${esc(cfg.geo_block_msg || 'Table ordering is only available inside the restaurant.')}</textarea></div>
+          <div class="field"><label>Custom Links (One per line: Label | https://url)</label><textarea id="gLinks" rows="3" placeholder="Google Maps Location | https://maps.google.com&#10;Our Website | https://myhotel.com">${esc((cfg.geo_links || []).map(l => `${l.label} | ${l.url}`).join('\n'))}</textarea></div>
+          <button class="btn btn-primary btn-sm" onclick="App.saveGeo()">Save Geofence & Popup Links</button>
         </div></div>` : ''}
         <div class="card"><div class="card-head"><div><h3>Tables & Printable QRs</h3><div class="sub">${d.dining_tables.length} / ${cfg.max_tables} tables</div></div><div class="spacer"></div><button class="btn btn-ghost btn-sm" onclick="App.printQRs()">🖨️ Print All QRs</button>${['superadmin','admin','manager'].includes(effRole())?`<button class="btn btn-primary btn-sm" onclick="App.addTableModal()">+ Add Table</button>`:''}</div>
         <div class="card-body"><div class="tables-grid">
           ${d.dining_tables.map(t => `<div class="table-card">
-            <div class="tc-name">${esc(t.name)}</div>
+            <div class="tc-name">${esc(t.name)}</div>${t.display_name?`<div style="font-size:12px;font-weight:700;color:var(--accent)">${esc(t.display_name)}</div>`:""}
             <div class="cell-sub">${t.seats} seats · ${esc(t.zone)}</div>
             <div class="qr-box"><img src="${App.qrUrl(t.name)}" alt="QR"></div>
             <div style="display:flex;gap:6px;justify-content:center">
@@ -531,7 +536,7 @@
         <div class="card-body">
           ${d.custom_services.map(s => `<div class="setting-row">
             <span style="font-size:22px">${esc(s.emoji)}</span>
-            <div class="txt"><b>${esc(s.label)}</b></div>
+            <div class="txt"><b>${esc(s.label)}</b><small>${Number(s.price||0)>0 ? "Charge: " + money(s.price) : "Free Service"}</small></div>
             <button class="btn btn-danger btn-xs" onclick="App.deleteService('${s.id}')">Delete</button>
           </div>`).join('') || '<div class="note">No custom services added yet.</div>'}
         </div>
@@ -561,6 +566,7 @@
           <div class="setting-row"><div class="txt"><b>Waiter Role</b><small>If disabled, Pickup Queue merges into Manager/Admin</small></div><label class="switch"><input type="checkbox" ${rc.waiter_enabled?'checked':''} onchange="App.toggleRole('waiter_enabled',this.checked)"><span class="slider"></span></label></div>
           <div class="setting-row"><div class="txt"><b>Manager Role</b><small>If disabled, Floor & merged screens transfer to Admin</small></div><label class="switch"><input type="checkbox" ${rc.manager_enabled?'checked':''} onchange="App.toggleRole('manager_enabled',this.checked)"><span class="slider"></span></label></div>
           <div class="setting-row"><div class="txt"><b>Allow Chef Full Menu Edit</b></div><label class="switch"><input type="checkbox" ${rc.chef_can_edit_menu?'checked':''} onchange="App.toggleRole('chef_can_edit_menu',this.checked)"><span class="slider"></span></label></div>
+          <div class="setting-row"><div class="txt"><b>Allow Chef to Reject Orders</b><small>Turn OFF so Chef cannot reject incoming customer orders</small></div><label class="switch"><input type="checkbox" ${d.config.chef_can_reject!==false?'checked':''} onchange="App.toggleChefReject(this.checked)"><span class="slider"></span></label></div>
         </div></div>
         <div class="card"><div class="card-head"><div><h3>Staff Accounts (${d.staff_users.length} / ${d.config.max_staff})</h3><div class="sub">Assign zones to waiters so they only hear voice alerts for their section</div></div><div class="spacer"></div><button class="btn btn-primary btn-sm" onclick="App.addStaffModal()">+ Add Staff</button></div>
         <div class="table-wrap"><table><thead><tr><th>Name</th><th>Login ID</th><th>Role</th><th>Zone</th><th>Shift</th><th>Action</th></tr></thead><tbody>
@@ -601,7 +607,7 @@
         </div>
         <div class="form-row">
           <div class="field"><label>Banner Title</label><input id="bBanTitle" value="${esc(cfg.banner_title || '')}"></div>
-          <div class="field"><label>Second Language Label</label><input id="bLang" value="${esc(cfg.second_lang_label || 'हिंदी')}"></div>
+          <div class="field"><label>Enabled Languages (code:Label, comma separated)</label><input id="bLangs" value="${esc((cfg.languages || [{code:'en',label:'English'},{code:'hi',label:'हिंदी'},{code:'gu',label:'ગુજરાતી'}]).map(l=>`${l.code}:${l.label}`).join(', '))}"></div>
         </div>
         <div class="form-row">
           <div class="field"><label>Currency</label><input id="bCur" value="${esc(cfg.currency || '₹')}"></div>
@@ -750,14 +756,21 @@
         toast('📍 Captured your current location!');
       }, () => toast('GPS permission denied'), { enableHighAccuracy: true });
     },
-    saveGeo() { run(async () => { await API.action('saveGeo', { geo_lat: $('#gLat').value, geo_lng: $('#gLng').value, geo_radius_m: $('#gRad').value, geo_enabled: $('#gEn').checked }); toast('Geofence saved'); syncConsole(true); }); },
-    addTableModal() { openModal('Add Table', '', `<div class="form-row"><div class="field"><label>Table Name</label><input id="tN" placeholder="T-05"></div><div class="field"><label>Seats</label><input id="tS" type="number" value="4"></div></div><div class="field"><label>Zone</label><input id="tZ" value="AC Hall"></div>`, `<button class="btn btn-primary" onclick="App.saveTable()">Add</button>`); },
-    saveTable() { run(async () => { await API.action('saveTable', { name: $('#tN').value, seats: $('#tS').value, zone: $('#tZ').value }); closeModal(); syncConsole(true); }); },
+    saveGeo() {
+      const links = ($('#gLinks')?.value || '').split('\n').map(s => s.trim()).filter(Boolean).map(line => {
+        const [label, url] = line.split('|').map(x => (x || '').trim());
+        return url ? { emoji: url.includes('map') ? '📍' : '🌐', label: label || 'Open Link', url } : null;
+      }).filter(Boolean);
+      run(async () => { await API.action('saveGeo', { geo_lat: $('#gLat').value, geo_lng: $('#gLng').value, geo_radius_m: $('#gRad').value, geo_enabled: $('#gEn').checked, geo_block_title: $('#gTitle').value, geo_block_msg: $('#gMsg').value, geo_links: links }); toast('Geofence & popup saved'); syncConsole(true); });
+    },
+    addTableModal() { openModal('Add Table', '', `<div class="form-row"><div class="field"><label>Table Code</label><input id="tN" placeholder="T-05"></div><div class="field"><label>Friendly Table Name</label><input id="tDN" placeholder="Window Corner / Family Booth"></div></div><div class="form-row"><div class="field"><label>Seats</label><input id="tS" type="number" value="4"></div><div class="field"><label>Zone</label><input id="tZ" value="AC Hall"></div></div>`, `<button class="btn btn-primary" onclick="App.saveTable()">Add</button>`); },
+    saveTable() { run(async () => { await API.action('saveTable', { name: $('#tN').value, display_name: $('#tDN').value, seats: $('#tS').value, zone: $('#tZ').value }); closeModal(); syncConsole(true); }); },
     deleteTable(id) { run(async () => { await API.action('deleteTable', { id }); syncConsole(true); }); },
-    addServiceModal() { openModal('Add Custom Service Button', '', `<div class="form-row"><div class="field"><label>Label</label><input id="svL" placeholder="Extra Napkins"></div><div class="field"><label>Emoji</label><input id="svE" value="🧻" maxlength="4"></div></div>`, `<button class="btn btn-primary" onclick="App.saveService()">Add</button>`); },
-    saveService() { run(async () => { await API.action('saveService', { label: $('#svL').value, emoji: $('#svE').value }); closeModal(); syncConsole(true); }); },
+    addServiceModal() { openModal('Add Custom Service Button', '', `<div class="form-row"><div class="field"><label>Service Label</label><input id="svL" placeholder="Mineral Water Bottle"></div><div class="field"><label>Emoji</label><input id="svE" value="💧" maxlength="4"></div></div><div class="field"><label>Charge / Price (0 = Free)</label><input id="svP" type="number" value="0" min="0"></div>`, `<button class="btn btn-primary" onclick="App.saveService()">Add Service</button>`); },
+    saveService() { run(async () => { await API.action('saveService', { label: $('#svL').value, emoji: $('#svE').value, price: $('#svP').value }); closeModal(); syncConsole(true); }); },
     deleteService(id) { run(async () => { await API.action('deleteService', { id }); syncConsole(true); }); },
     toggleRole(key, val) { run(async () => { await API.action('toggleRole', { key, val }); syncConsole(true); }); },
+    toggleChefReject(val) { run(async () => { await API.action('toggleChefReject', { val }); toast(val ? 'Chef can reject orders' : 'Chef rejection disabled'); syncConsole(true); }); },
     addStaffModal() {
       openModal('Add Staff Account', '', `
         <div class="form-row"><div class="field"><label>Full Name</label><input id="stN"></div><div class="field"><label>Role</label><select id="stR"><option value="manager">Manager</option><option value="chef">Chef</option><option value="waiter">Waiter</option>${state.data.user.role==='superadmin'?'<option value="admin">Admin</option>':''}</select></div></div>
@@ -767,7 +780,7 @@
     },
     saveStaff() { run(async () => { await API.action('addStaff', { name: $('#stN').value, role: $('#stR').value, login_id: $('#stL').value, password: $('#stP').value, assigned_zone: $('#stZ').value }); closeModal(); syncConsole(true); }); },
     deleteStaff(id) { run(async () => { await API.action('deleteStaff', { id }); syncConsole(true); }); },
-    saveBranding() { run(async () => { await API.action('saveBranding', { name: $('#bName').value, shop_type: $('#bType').value, tagline: $('#bTag').value, logo_emoji: $('#bEmoji').value, accent_color: $('#bColor').value, logo_path: $('#bLogoPath').value, banner_path: $('#bBanPath').value, banner_title: $('#bBanTitle').value, second_lang_label: $('#bLang').value, currency: $('#bCur').value, show_request_bill_btn: $('#bReqBill').checked }); toast('Branding saved'); syncConsole(true); }); },
+    saveBranding() { run(async () => { await API.action('saveBranding', { name: $('#bName').value, shop_type: $('#bType').value, tagline: $('#bTag').value, logo_emoji: $('#bEmoji').value, accent_color: $('#bColor').value, logo_path: $('#bLogoPath').value, banner_path: $('#bBanPath').value, banner_title: $('#bBanTitle').value, languages: ($('#bLangs')?.value || 'en:English').split(',').map(s=>s.trim()).filter(Boolean).map(p=>{const [c,l]=p.split(':'); return {code:(c||'en').trim(), label:(l||c||'English').trim()};}), currency: $('#bCur').value, show_request_bill_btn: $('#bReqBill').checked }); toast('Branding saved'); syncConsole(true); }); },
     saveSubscription() { run(async () => { await API.action('saveSubscription', { subscription_active: $('#sAct').checked, subscription_expires_at: $('#sExp').value, max_staff: $('#sMS').value, max_tables: $('#sMT').value, max_menu_items: $('#sMM').value }); toast('Subscription updated'); syncConsole(true); }); },
     openPOS() {
       const d = state.data; const items = d.menu_items.filter(m => m.available); let cart = [];

@@ -1,15 +1,11 @@
 -- ============================================================================
--- RESTAURANT OS v2 — HARDENED MULTI-TENANT DATABASE SCHEMA (SUPABASE)
+-- RESTAURANT OS v3 PRO — HARDENED MULTI-TENANT SCHEMA (ID/PASSWORD + QUOTAS)
 -- ============================================================================
--- Security Model:
--- 1. Zero direct browser access: RLS is enabled with NO public/anon policies.
---    Only your Vercel Backend API (using SUPABASE_SERVICE_ROLE_KEY) can access data.
--- 2. Staff PINs are stored as Blowfish hashes (pgcrypto), NEVER plain text.
--- 3. Built-in database rate limiting & immutable audit logs.
+-- Run FIRST in Supabase SQL Editor.
 
 create extension if not exists "pgcrypto";
 
--- 1. SHOPS (Tenants)
+-- 1. SHOPS (Tenants + Super Admin Quota Limits)
 create table if not exists public.shops (
   id uuid primary key default gen_random_uuid(),
   slug text unique not null,
@@ -23,33 +19,46 @@ create table if not exists public.shops (
   tax_rate numeric(5,2) default 5.00,
   service_charge numeric(5,2) default 0.00,
   active boolean default true,
+
+  -- Geofencing
   geo_enabled boolean default true,
   geo_lat double precision default 22.3072,
   geo_lng double precision default 73.1812,
   geo_radius_m integer default 120,
+
+  -- Super Admin Resource Limits (Enforced on Backend!)
+  max_staff integer not null default 10,
+  max_tables integer not null default 25,
+  max_menu_items integer not null default 150,
+
+  -- Role Failover Config
   role_config jsonb default '{
     "chef_enabled": true,
     "waiter_enabled": true,
     "receptionist_enabled": true,
     "chef_can_edit_menu": false
   }'::jsonb,
+
   created_at timestamptz default now(),
   updated_at timestamptz default now()
 );
 
--- 2. STAFF USERS (Hashed PINs — Super Admin has shop_id = NULL)
+-- 2. STAFF USERS (Email / Login ID + Blowfish Hashed Password)
+-- Super Admin has shop_id = NULL
 create table if not exists public.staff_users (
   id uuid primary key default gen_random_uuid(),
   shop_id uuid references public.shops(id) on delete cascade,
+  login_id text unique not null, -- Email or unique username (stored lowercase)
+  password_hash text not null,
   name text not null,
   role text not null check (role in ('superadmin', 'admin', 'receptionist', 'chef', 'waiter')),
-  pin_hash text not null,
   active boolean default true,
   created_at timestamptz default now()
 );
 create index if not exists idx_staff_shop on public.staff_users(shop_id);
+create index if not exists idx_staff_login on public.staff_users(lower(login_id));
 
--- 3. MENU CATEGORIES
+-- 3. CATEGORIES
 create table if not exists public.categories (
   id uuid primary key default gen_random_uuid(),
   shop_id uuid not null references public.shops(id) on delete cascade,
@@ -91,7 +100,7 @@ create table if not exists public.dining_tables (
 );
 create index if not exists idx_tables_shop on public.dining_tables(shop_id);
 
--- 6. ORDERS (5-stage lifecycle + supports "Order More" add-on items)
+-- 6. ORDERS
 create table if not exists public.orders (
   id uuid primary key default gen_random_uuid(),
   order_code text not null,
@@ -115,7 +124,7 @@ create table if not exists public.orders (
 );
 create index if not exists idx_orders_shop_status on public.orders(shop_id, status, created_at desc);
 
--- 7. SERVICE PINGS (Call Waiter / Water / Request Bill)
+-- 7. SERVICE PINGS
 create table if not exists public.service_pings (
   id uuid primary key default gen_random_uuid(),
   shop_id uuid not null references public.shops(id) on delete cascade,
@@ -126,14 +135,13 @@ create table if not exists public.service_pings (
 );
 create index if not exists idx_pings_shop on public.service_pings(shop_id, resolved, created_at desc);
 
--- 8. RATE LIMITS (Server-side anti-spam protection)
+-- 8. RATE LIMITS & AUDIT LOGS
 create table if not exists public.rate_limits (
   key text primary key,
   hits integer not null default 1,
   window_start timestamptz not null default now()
 );
 
--- 9. AUDIT LOGS (Immutable security trail)
 create table if not exists public.audit_logs (
   id uuid primary key default gen_random_uuid(),
   shop_id uuid references public.shops(id) on delete set null,
@@ -146,41 +154,51 @@ create table if not exists public.audit_logs (
 );
 create index if not exists idx_audit_created on public.audit_logs(created_at desc);
 
--- 10. SECURE PIN FUNCTIONS (Hashing & Verification inside Postgres)
-create or replace function public.create_staff_user(
+-- 9. SECURE ID/PASSWORD FUNCTIONS (Blowfish Hashing inside Postgres)
+create or replace function public.upsert_staff_account(
   p_shop_id uuid,
+  p_login_id text,
+  p_password text,
   p_name text,
-  p_role text,
-  p_pin text
+  p_role text
 ) returns uuid as $$
 declare
-  new_id uuid;
+  v_id uuid;
 begin
-  insert into public.staff_users (shop_id, name, role, pin_hash, active)
-  values (p_shop_id, p_name, p_role, crypt(p_pin, gen_salt('bf', 8)), true)
-  returning id into new_id;
-  return new_id;
+  insert into public.staff_users (shop_id, login_id, password_hash, name, role, active)
+  values (p_shop_id, lower(trim(p_login_id)), crypt(p_password, gen_salt('bf', 10)), trim(p_name), p_role, true)
+  on conflict (login_id) do update
+    set password_hash = crypt(p_password, gen_salt('bf', 10)),
+        name = trim(p_name),
+        role = p_role,
+        active = true
+  returning id into v_id;
+  return v_id;
 end;
 $$ language plpgsql security definer;
 
-create or replace function public.verify_staff_pin(p_pin text)
-returns table (
+create or replace function public.verify_staff_login(
+  p_login_id text,
+  p_password text
+) returns table (
   id uuid,
   shop_id uuid,
+  login_id text,
   name text,
   role text
 ) as $$
 begin
   return query
-  select s.id, s.shop_id, s.name, s.role
+  select s.id, s.shop_id, s.login_id, s.name, s.role
   from public.staff_users s
   where s.active = true
-    and s.pin_hash = crypt(p_pin, s.pin_hash)
+    and lower(s.login_id) = lower(trim(p_login_id))
+    and s.password_hash = crypt(p_password, s.password_hash)
   limit 1;
 end;
 $$ language plpgsql security definer;
 
--- 11. LOCK DOWN ALL TABLES (ZERO DIRECT ANON ACCESS!)
+-- 10. LOCK DOWN ALL TABLES (ZERO DIRECT ANON/PUBLIC ACCESS)
 alter table public.shops enable row level security;
 alter table public.staff_users enable row level security;
 alter table public.categories enable row level security;
@@ -191,8 +209,7 @@ alter table public.service_pings enable row level security;
 alter table public.rate_limits enable row level security;
 alter table public.audit_logs enable row level security;
 
--- Revoke direct anon/authenticated privileges on sensitive functions
-revoke all on function public.create_staff_user(uuid, text, text, text) from public, anon, authenticated;
-revoke all on function public.verify_staff_pin(text) from public, anon, authenticated;
-grant execute on function public.create_staff_user(uuid, text, text, text) to service_role;
-grant execute on function public.verify_staff_pin(text) to service_role;
+revoke all on function public.upsert_staff_account(uuid, text, text, text, text) from public, anon, authenticated;
+revoke all on function public.verify_staff_login(text, text) from public, anon, authenticated;
+grant execute on function public.upsert_staff_account(uuid, text, text, text, text) to service_role;
+grant execute on function public.verify_staff_login(text, text) to service_role;

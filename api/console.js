@@ -3,14 +3,12 @@ const { getAdminDB, getClientIp, verifyAuth, cleanText, logAudit } = require('./
 module.exports = async (req, res) => {
   try {
     const user = verifyAuth(req);
-    if (!user) return res.status(401).json({ error: 'Unauthorized. Please login with your PIN.' });
+    if (!user) return res.status(401).json({ error: 'Unauthorized. Please sign in.' });
 
     const db = getAdminDB();
     const ip = getClientIp(req);
     const isSuper = user.role === 'superadmin';
-
-    // Enforce strict tenant isolation
-    const targetShopId = isSuper ? (req.query.shop_id || req.body?.shop_id || null) : user.shop_id;
+    const targetShopId = isSuper ? (req.query.shop_id || req.body?.payload?.shop_id || null) : user.shop_id;
 
     if (req.method === 'GET') {
       const shopsQuery = isSuper
@@ -19,10 +17,12 @@ module.exports = async (req, res) => {
       const { data: shops } = await shopsQuery;
       const activeShopId = targetShopId || shops?.[0]?.id || null;
 
-      if (!activeShopId) return res.status(200).json({ user, shops: [], staff_users: [], categories: [], menu_items: [], dining_tables: [], orders: [], service_pings: [] });
+      if (!activeShopId) {
+        return res.status(200).json({ user, active_shop_id: null, shops: [], staff_users: [], categories: [], menu_items: [], dining_tables: [], orders: [], service_pings: [] });
+      }
 
       const [staff, cats, items, tables, orders, pings] = await Promise.all([
-        db.from('staff_users').select('id,shop_id,name,role,active,created_at').eq('shop_id', activeShopId).order('created_at'),
+        db.from('staff_users').select('id,shop_id,login_id,name,role,active,created_at').eq('shop_id', activeShopId).order('created_at'),
         db.from('categories').select('*').eq('shop_id', activeShopId).order('sort_order'),
         db.from('menu_items').select('*').eq('shop_id', activeShopId).order('sort_order'),
         db.from('dining_tables').select('*').eq('shop_id', activeShopId).order('name'),
@@ -59,7 +59,7 @@ module.exports = async (req, res) => {
         if (payload.status === 'paid') patch.paid_at = now;
         const { data, error } = await db.from('orders').update(patch).eq('id', payload.id).eq('shop_id', shopId).select().single();
         if (error) throw error;
-        if (payload.status === 'paid' || payload.status === 'cancelled') {
+        if (['paid', 'cancelled'].includes(payload.status)) {
           await logAudit(shopId, user, `order_${payload.status}`, { order_code: data.order_code, total: data.total }, ip);
         }
         return res.status(200).json({ order: data });
@@ -102,26 +102,23 @@ module.exports = async (req, res) => {
         return res.status(200).json({ ok: true });
       }
 
-      if (action === 'reorder') {
-        const tbl = payload.table === 'categories' ? 'categories' : 'menu_items';
-        for (let i = 0; i < (payload.ids || []).length; i++) {
-          await db.from(tbl).update({ sort_order: i }).eq('id', payload.ids[i]).eq('shop_id', shopId);
-        }
-        return res.status(200).json({ ok: true });
-      }
-
-      // Admin-only actions below
       if (!isAdmin) return res.status(403).json({ error: 'Admin permission required.' });
 
       if (action === 'saveCategory') {
         await db.from('categories').insert({ shop_id: shopId, name: cleanText(payload.name, 60), emoji: cleanText(payload.emoji || '🍽️', 4), sort_order: 99 });
         return res.status(200).json({ ok: true });
       }
-      if (action === 'deleteCategory') {
-        await db.from('categories').delete().eq('id', payload.id).eq('shop_id', shopId);
-        return res.status(200).json({ ok: true });
-      }
+
       if (action === 'saveItem') {
+        if (!payload.id) {
+          const [{ data: shop }, { count }] = await Promise.all([
+            db.from('shops').select('max_menu_items').eq('id', shopId).single(),
+            db.from('menu_items').select('*', { count: 'exact', head: true }).eq('shop_id', shopId)
+          ]);
+          if (count >= (shop?.max_menu_items || 150)) {
+            return res.status(403).json({ error: `Menu limit reached (${shop.max_menu_items} dishes). Ask Super Admin to increase your quota.` });
+          }
+        }
         const rec = {
           shop_id: shopId, category_id: payload.category_id, name: cleanText(payload.name, 80),
           description: cleanText(payload.description, 200), price: Math.max(0, Number(payload.price) || 0),
@@ -133,18 +130,29 @@ module.exports = async (req, res) => {
         else await db.from('menu_items').insert({ ...rec, available: true, sort_order: 99 });
         return res.status(200).json({ ok: true });
       }
+
       if (action === 'deleteItem') {
         await db.from('menu_items').delete().eq('id', payload.id).eq('shop_id', shopId);
         return res.status(200).json({ ok: true });
       }
+
       if (action === 'saveTable') {
+        const [{ data: shop }, { count }] = await Promise.all([
+          db.from('shops').select('max_tables').eq('id', shopId).single(),
+          db.from('dining_tables').select('*', { count: 'exact', head: true }).eq('shop_id', shopId)
+        ]);
+        if (count >= (shop?.max_tables || 25)) {
+          return res.status(403).json({ error: `Table limit reached (${shop.max_tables} tables). Ask Super Admin to increase your quota.` });
+        }
         await db.from('dining_tables').insert({ shop_id: shopId, name: cleanText(payload.name, 20), seats: parseInt(payload.seats, 10) || 4, zone: cleanText(payload.zone || 'Main Hall', 40) });
         return res.status(200).json({ ok: true });
       }
+
       if (action === 'deleteTable') {
         await db.from('dining_tables').delete().eq('id', payload.id).eq('shop_id', shopId);
         return res.status(200).json({ ok: true });
       }
+
       if (action === 'saveGeo') {
         await db.from('shops').update({
           geo_lat: Number(payload.geo_lat) || 0, geo_lng: Number(payload.geo_lng) || 0,
@@ -152,6 +160,7 @@ module.exports = async (req, res) => {
         }).eq('id', shopId);
         return res.status(200).json({ ok: true });
       }
+
       if (action === 'saveBranding') {
         await db.from('shops').update({
           name: cleanText(payload.name, 80), shop_type: cleanText(payload.shop_type, 40),
@@ -161,6 +170,7 @@ module.exports = async (req, res) => {
         }).eq('id', shopId);
         return res.status(200).json({ ok: true });
       }
+
       if (action === 'toggleRole') {
         const { data: s } = await db.from('shops').select('role_config').eq('id', shopId).single();
         const rc = { ...(s.role_config || {}), [payload.key]: Boolean(payload.val) };
@@ -168,34 +178,75 @@ module.exports = async (req, res) => {
         await logAudit(shopId, user, 'role_config_updated', { [payload.key]: payload.val }, ip);
         return res.status(200).json({ ok: true });
       }
+
       if (action === 'addStaff') {
-        await db.rpc('create_staff_user', {
+        const [{ data: shop }, { count }] = await Promise.all([
+          db.from('shops').select('max_staff').eq('id', shopId).single(),
+          db.from('staff_users').select('*', { count: 'exact', head: true }).eq('shop_id', shopId)
+        ]);
+        if (count >= (shop?.max_staff || 10)) {
+          return res.status(403).json({ error: `Staff limit reached (${shop.max_staff} accounts). Ask Super Admin to increase your quota.` });
+        }
+        const login_id = cleanText(payload.login_id, 100).toLowerCase();
+        const password = String(payload.password || '');
+        if (!login_id || password.length < 6) {
+          return res.status(400).json({ error: 'Login ID/Email and a password (min 6 chars) are required.' });
+        }
+        const { error } = await db.rpc('upsert_staff_account', {
           p_shop_id: shopId,
+          p_login_id: login_id,
+          p_password: password,
           p_name: cleanText(payload.name, 60),
-          p_role: ['admin', 'receptionist', 'chef', 'waiter'].includes(payload.role) ? payload.role : 'waiter',
-          p_pin: String(payload.pin || '').trim()
+          p_role: ['admin', 'receptionist', 'chef', 'waiter'].includes(payload.role) ? payload.role : 'waiter'
         });
-        await logAudit(shopId, user, 'staff_added', { name: payload.name, role: payload.role }, ip);
+        if (error) throw error;
+        await logAudit(shopId, user, 'staff_added', { login_id, role: payload.role }, ip);
         return res.status(200).json({ ok: true });
       }
+
       if (action === 'deleteStaff') {
         await db.from('staff_users').delete().eq('id', payload.id).eq('shop_id', shopId);
         return res.status(200).json({ ok: true });
       }
 
-      // Super Admin only: Onboard new shop
+      // SUPER ADMIN ONLY: Onboard shop with Owner Email/ID & Password + Limits
       if (action === 'createShop') {
         if (!isSuper) return res.status(403).json({ error: 'Super Admin only.' });
+        const owner_login = cleanText(payload.owner_login, 100).toLowerCase();
+        const owner_pass = String(payload.owner_password || '');
+        if (!payload.name || !owner_login || owner_pass.length < 6) {
+          return res.status(400).json({ error: 'Shop name, Owner Email/ID, and Password (min 6 chars) are required.' });
+        }
         const slug = cleanText(payload.slug || payload.name, 40).toLowerCase().replace(/[^a-z0-9]+/g, '-');
         const { data: created, error } = await db.from('shops').insert({
           name: cleanText(payload.name, 80), slug, shop_type: cleanText(payload.shop_type || 'Restaurant', 40),
-          accent_color: cleanText(payload.accent_color || '#ff6b35', 16), logo_emoji: '🍽️'
+          accent_color: cleanText(payload.accent_color || '#ff6b35', 16), logo_emoji: '🍽️',
+          max_staff: Math.max(1, parseInt(payload.max_staff, 10) || 10),
+          max_tables: Math.max(1, parseInt(payload.max_tables, 10) || 25),
+          max_menu_items: Math.max(5, parseInt(payload.max_menu_items, 10) || 150)
         }).select().single();
         if (error) throw error;
-        await db.rpc('create_staff_user', { p_shop_id: created.id, p_name: cleanText(payload.owner_name || 'Shop Owner', 60), p_role: 'admin', p_pin: String(payload.owner_pin || '8888') });
+
+        await db.rpc('upsert_staff_account', {
+          p_shop_id: created.id, p_login_id: owner_login, p_password: owner_pass,
+          p_name: cleanText(payload.owner_name || `${payload.name} Admin`, 60), p_role: 'admin'
+        });
         await db.from('dining_tables').insert({ shop_id: created.id, name: 'T-01', seats: 4, zone: 'Main Hall' });
-        await logAudit(created.id, user, 'shop_onboarded', { slug }, ip);
+        await logAudit(created.id, user, 'shop_onboarded', { slug, owner_login }, ip);
         return res.status(201).json({ shop: created });
+      }
+
+      // SUPER ADMIN ONLY: Update Quotas / Limits per Restaurant
+      if (action === 'updateLimits') {
+        if (!isSuper) return res.status(403).json({ error: 'Super Admin only.' });
+        await db.from('shops').update({
+          max_staff: Math.max(1, parseInt(payload.max_staff, 10) || 10),
+          max_tables: Math.max(1, parseInt(payload.max_tables, 10) || 25),
+          max_menu_items: Math.max(5, parseInt(payload.max_menu_items, 10) || 150),
+          active: payload.active !== undefined ? Boolean(payload.active) : true
+        }).eq('id', payload.shop_id);
+        await logAudit(payload.shop_id, user, 'limits_updated', payload, ip);
+        return res.status(200).json({ ok: true });
       }
 
       return res.status(400).json({ error: 'Unknown action' });

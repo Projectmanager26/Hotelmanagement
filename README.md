@@ -1,27 +1,8 @@
-# Restaurant OS v2 — Fully Secured Backend + Hardened Supabase Architecture
+# Restaurant OS v3 Pro — Enterprise Multi-Tenant SaaS
 
-## Security Architecture Highlights
-1. **Zero Keys in Frontend:** No Supabase URL or API keys exist anywhere in `/public/`. All database calls run exclusively through Vercel Serverless Functions (`/api/*`) using `SUPABASE_SERVICE_ROLE_KEY`.
-2. **Locked-Down Database (RLS):** Every table in PostgreSQL has Row Level Security enabled with **zero public/anon policies**. Direct browser access to Supabase is completely blocked.
-3. **Hashed Staff PINs + HttpOnly JWT Cookies:** Staff PINs are hashed with Blowfish (`pgcrypto`) inside Postgres. Sessions use `HttpOnly; SameSite=Strict; Secure` JWT cookies.
-4. **Server-Side Rate Limiting:** Built-in PostgreSQL rate limiter blocks login brute-force (8 tries / 5 min), order spam (2 orders / 30s per table), and waiter ping spam (1 ping / 30s).
-5. **Server-Side Pricing & Geofencing:** Customer orders only send `{ item_id, qty }` and GPS coordinates. The backend verifies the geofence radius and calculates real prices/taxes from the database.
-6. **Super Admin One-Click DB Export:** `/api/export-db` (restricted strictly to `superadmin` JWT) downloads a complete JSON backup of the entire database (excluding PIN hashes) and logs the export in `audit_logs`.
-7. **Customer Table Features:** Prominent **Call Waiter** button + **+ Order More Items** flow so tables can place additional rounds anytime.
-
----
-
-## Step-by-Step Deployment (Supabase + Vercel)
-
-1. **Supabase Setup:**
-   - Open Supabase **SQL Editor → New Query**.
-   - Run `supabase/schema.sql` first.
-   - Run `supabase/seed.sql` second (creates Super Admin PIN `0000` and demo shops — change PINs before selling).
-2. **Deploy to Vercel:**
-   - Push this folder to a GitHub repository.
-   - Import the repo in [vercel.com](https://vercel.com).
-   - In **Vercel → Project Settings → Environment Variables**, add:
-     - `SUPABASE_URL` = your Supabase Project URL
-     - `SUPABASE_SERVICE_ROLE_KEY` = your Supabase `service_role` secret key (from Project Settings → API)
-     - `JWT_SECRET` = any random 32+ character string
-   - Click **Deploy**.
+## Upgrades in v3 Pro
+1. **Email / Login ID + Password Authentication:** Blowfish (`pgcrypto`) password hashing inside Postgres + `HttpOnly; SameSite=Strict; Secure` JWT cookies.
+2. **Direct DB Super Admin Overwrite:** Run one SQL line (`upsert_staff_account`) in Supabase anytime to set or overwrite your Super Admin Email/ID and Password.
+3. **Super Admin Resource Quotas:** Set `max_staff`, `max_tables`, and `max_menu_items` per restaurant. Enforced strictly on the backend API.
+4. **One-Click CSV Export:** Export `shops`, `staff_users`, `orders`, `menu_items`, `dining_tables`, and `audit_logs` directly to Excel-ready `.csv` files.
+5. **Zero Frontend Keys + Locked RLS + Rate Limiting + Server-Side Pricing & Geofencing.**

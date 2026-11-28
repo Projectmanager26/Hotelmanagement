@@ -1,7 +1,7 @@
 {
-  "name": "restaurant-os-secured",
-  "version": "2.0.0",
-  "description": "Hardened Multi-Tenant Restaurant OS SaaS (Vercel Serverless + Supabase)",
+  "name": "restaurant-os-v3-pro",
+  "version": "3.0.0",
+  "description": "Enterprise Multi-Tenant Restaurant OS SaaS (ID/Password Auth, Quotas, CSV Export, Hardened Supabase)",
   "private": true,
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

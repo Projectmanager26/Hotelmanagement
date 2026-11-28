@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Restaurant OS — Secured Multi-Tenant SaaS</title>
+  <title>Restaurant OS v3 Pro — Secured Multi-Tenant SaaS</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/styles.css" />
@@ -25,14 +25,23 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 </svg>
 
-<!-- SECURED PIN LOGIN SCREEN -->
+<!-- SECURED ID + PASSWORD LOGIN -->
 <div class="login-screen" id="loginScreen">
-  <div class="login-card">
-    <div style="font-size:40px;margin-bottom:8px">🛡️</div>
-    <h2>Restaurant OS</h2>
-    <p>Enter your staff PIN to access your assigned shop</p>
-    <div class="field"><input id="loginPinInput" type="password" placeholder="Enter Staff PIN (e.g. 0000)" onkeydown="if(event.key==='Enter')App.login()" style="text-align:center;font-size:18px;letter-spacing:4px"></div>
-    <button class="btn btn-primary btn-block" onclick="App.login()">Sign In Securely</button>
+  <div class="login-card" style="text-align:left">
+    <div style="text-align:center;margin-bottom:16px">
+      <div style="font-size:38px;margin-bottom:6px">🛡️</div>
+      <h2>Restaurant OS Pro</h2>
+      <p>Sign in with your assigned Email / Login ID and Password</p>
+    </div>
+    <div class="field">
+      <label>Email / Login ID</label>
+      <input id="loginIdInput" type="text" placeholder="e.g. superadmin@restaurantos.com" autocomplete="username" />
+    </div>
+    <div class="field">
+      <label>Password</label>
+      <input id="loginPassInput" type="password" placeholder="Enter your password" autocomplete="current-password" onkeydown="if(event.key==='Enter')App.login()" />
+    </div>
+    <button class="btn btn-primary btn-block" id="loginBtn" onclick="App.login()">Sign In Securely</button>
   </div>
 </div>
 
@@ -50,7 +59,7 @@
     </div>
     <nav class="nav" id="nav"></nav>
     <div class="sidebar-foot">
-      <div class="conn-pill"><span class="conn-dot live"></span><span>Backend API Secured</span></div>
+      <div class="conn-pill"><span class="conn-dot live"></span><span>ID/Pass Backend Secured</span></div>
     </div>
   </aside>
   <div class="sidebar-backdrop" onclick="document.getElementById('sidebar').classList.remove('open')"></div>
@@ -76,9 +85,7 @@
 
 <!-- CUSTOMER QR APP -->
 <div class="customer-wrap" id="customerApp">
-  <div class="customer-bar" id="custTopBar">
-    <button class="btn btn-ghost btn-sm" onclick="App.backToConsole()">← Back</button>
-  </div>
+  <div class="customer-bar"><button class="btn btn-ghost btn-sm" onclick="App.backToConsole()">← Back</button></div>
   <div class="phone-frame"><div class="phone-screen" id="phoneScreen"></div></div>
 </div>
 

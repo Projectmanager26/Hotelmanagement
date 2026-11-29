@@ -21,6 +21,16 @@ module.exports = async (req, res) => {
     const cfg = cfgRes.data;
     if (!cfg?.subscription_active) return res.status(403).json({ error: 'Ordering is currently unavailable.' });
     if (cfg.kitchen_paused) return res.status(403).json({ error: cfg.kitchen_pause_msg || 'Kitchen is paused right now.' });
+    if (cfg.enforce_hours && cfg.open_time && cfg.close_time) {
+      const now = new Date();
+      const mins = now.getHours() * 60 + now.getMinutes();
+      const [oh, om] = cfg.open_time.split(':').map(Number);
+      const [ch, cm] = cfg.close_time.split(':').map(Number);
+      const start = (oh || 0) * 60 + (om || 0);
+      const end = (ch || 23) * 60 + (cm || 59);
+      const openNow = end >= start ? (mins >= start && mins <= end) : (mins >= start || mins <= end);
+      if (!openNow) return res.status(403).json({ error: `Restaurant is currently closed. Open daily ${cfg.open_time} – ${cfg.close_time}.` });
+    }
 
     let table = tableRes.data;
     if (!table) {

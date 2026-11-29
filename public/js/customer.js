@@ -25,6 +25,7 @@ window.CustomerApp = (function() {
     guest: (() => { try { return JSON.parse(localStorage.getItem(GUEST_KEY) || 'null'); } catch(e){ return null; } })(),
     geoChecked: false,
     geoBlockedPayload: null,
+    menuVer: 0,
     cooldowns: {} // key -> epoch ms when cooldown ends
   };
 
@@ -173,6 +174,9 @@ window.CustomerApp = (function() {
       const fresh = await API.getPublicMenu(cState.tableName, cState.guest?.phone || '');
       cState.data = fresh;
       cState.tableName = fresh.table?.name || cState.tableName || 'T-01';
+      cState.menuVer = fresh.config?.menu_version || 1;
+      const lockedTheme = fresh.config?.customer_theme || 'midnight';
+      document.getElementById('customerApp')?.setAttribute('data-cust-theme', lockedTheme);
       
       try { localStorage.setItem(CACHE_KEY, JSON.stringify(fresh)); } catch (e) {}
 
@@ -219,7 +223,7 @@ window.CustomerApp = (function() {
           <select onchange="CustomerApp.setLang(this.value)" style="background:var(--panel-2);color:var(--text);border:1px solid var(--line-strong);padding:4px 8px;border-radius:99px;font-size:11px;font-weight:700;outline:none">
             ${langs.map(l => `<option value="${esc(l.code)}" style="color:#111" ${cState.lang===l.code?'selected':''}>🌐 ${esc(l.label)}</option>`).join('')}
           </select>
-          <button onclick="CustomerApp.cycleCustTheme()" title="Switch Theme" style="width:28px;height:28px;border-radius:50%;background:var(--panel-2);border:1px solid var(--line-strong);display:grid;place-items:center;font-size:13px">🎨</button>
+
         </div>
         <div class="meta">
           <span class="pill">Table ${esc(tableDisplay)}</span>
@@ -370,6 +374,13 @@ window.CustomerApp = (function() {
     screen.innerHTML = `
       ${hero}
       ${config.kitchen_paused ? `<div style="background:#fef2f2;color:#b91c1c;padding:9px 14px;font-size:12px;font-weight:700;text-align:center">⏸️ ${esc(config.kitchen_pause_msg)}</div>` : ''}
+      ${config.enforce_hours && config.is_open_now === false ? `<div style="background:#fef2f2;color:#b91c1c;padding:8px 14px;font-size:12px;font-weight:700;text-align:center">🕒 Currently Closed · Open daily ${esc(config.open_time||'11:00')} – ${esc(config.close_time||'23:00')}</div>` : ''}
+      ${(d.offers && d.offers.length) ? `<div style="display:flex;gap:8px;overflow-x:auto;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line)">
+        ${d.offers.map(o => `<button onclick="navigator.clipboard?.writeText('${esc(o.code)}').catch(()=>{});window.showToast('🎁 Offer code ${esc(o.code)} copied!')" style="flex:none;background:var(--accent-soft);border:1px dashed var(--accent);border-radius:10px;padding:6px 10px;text-align:left;color:var(--text)">
+          <div style="font-size:10px;font-weight:800;color:var(--accent)">🎁 ${esc(o.badge)} · ${esc(o.code)}</div>
+          <div style="font-size:11px;font-weight:600;max-width:170px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(o.title)}</div>
+        </button>`).join('')}
+      </div>` : ''}
       <div class="cat-scroll">
         ${categories.map(c => `<button class="cat-pill ${c.id===activeCat?.id && cState.filter==='all'?'active':''}" onclick="CustomerApp.selectCat('${c.id}')">${esc(c.emoji||'🍽️')} ${esc(tName(c))}</button>`).join('')}
       </div>
@@ -497,7 +508,15 @@ window.CustomerApp = (function() {
       load(false);
       clearInterval(cState.pollTimer);
       clearInterval(cState.cdTimer);
-      cState.pollTimer = setInterval(() => { if (document.visibilityState === 'visible') load(true); }, 8000);
+      cState.pollTimer = setInterval(async () => {
+        if (document.visibilityState !== 'visible') return;
+        if (cState.view === 'bill') { load(true); return; }
+        try {
+          const r = await fetch('/api/public-menu?check=1');
+          const v = await r.json();
+          if (v.menu_version !== cState.menuVer) load(true);
+        } catch(e){}
+      }, Math.max(10, Number(cState.data?.config?.menu_check_sec || 30)) * 1000);
       cState.cdTimer = setInterval(() => {
         if (cState.view === 'services' && !isUserBusy()) {
           const anyActive = Object.values(cState.cooldowns).some(t => t > Date.now());

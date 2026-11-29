@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en" class="dark scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title id="meta-title">Fine Dining &amp; Culinary Lounge</title>
+  <meta id="meta-desc" name="description" content="Explore our signature dishes, live dining offers, and location." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: { extend: { fontFamily: { serif: ['"Playfair Display"', 'serif'], sans: ['"Plus Jakarta Sans"', 'sans-serif'] } } }
+    };
+  </script>
+  <script src="/config.js" onerror="window.RESTAURANT_API_BASE=window.RESTAURANT_API_BASE||''"></script>
+  <style>
+    html,body{overflow-x:hidden;background:#090A0F;color:#F5F5F4}
+    .glass{backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+    .no-sb::-webkit-scrollbar{display:none}.no-sb{scrollbar-width:none}
+  </style>
+</head>
+<body class="font-sans antialiased pb-20 md:pb-0">
+  <!-- OFFLINE SCREEN (when Admin turns Public Website OFF) -->
+  <div id="offline-screen" class="hidden min-h-screen flex items-center justify-center p-6 text-center bg-[#090A0F]">
+    <div class="max-w-md rounded-2xl p-8 bg-[#101218] border border-white/10">
+      <div id="off-logo" class="text-5xl mb-3">🍛</div>
+      <h1 id="off-name" class="font-serif text-2xl font-bold text-white mb-2">Restaurant</h1>
+      <p class="text-sm text-stone-400 mb-4">Our public website is currently being updated. Please check back shortly!</p>
+      <div id="off-hours" class="text-xs text-amber-400 font-semibold"></div>
+    </div>
+  </div>
+
+  <div id="live-shell">
+    <header class="fixed top-0 inset-x-0 z-40 border-b border-white/10 bg-[#090A0F]/85 glass">
+      <nav class="max-w-7xl mx-auto px-4 sm:px-6 h-16 sm:h-20 flex items-center justify-between">
+        <a href="#hero" class="flex items-center gap-3">
+          <div id="nav-logo" class="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center text-[#090A0F] font-serif font-bold text-xl overflow-hidden">🍛</div>
+          <div>
+            <span id="nav-name" class="block font-serif font-bold text-lg sm:text-xl text-white">Restaurant</span>
+            <span id="nav-type" class="block text-[10px] uppercase tracking-[0.2em] text-amber-400 font-semibold">Fine Dining</span>
+          </div>
+        </a>
+        <div class="hidden md:flex items-center gap-7 text-sm font-medium text-stone-300">
+          <a href="#offers" class="hover:text-amber-400">Offers</a>
+          <a href="#top-selling" class="hover:text-amber-400">Signature 4×4</a>
+          <a href="#menu" class="hover:text-amber-400">Full Menu (1×1)</a>
+          <a href="#contact" class="hover:text-amber-400">Contact &amp; Map</a>
+        </div>
+        <a id="staff-link" href="/" class="px-4 py-2 rounded-xl text-xs font-semibold uppercase tracking-wider bg-amber-500 hover:bg-amber-400 text-[#090A0F]">Staff Login</a>
+      </nav>
+    </header>
+
+    <main>
+      <!-- HERO -->
+      <section id="hero" class="relative min-h-[76vh] flex items-center pt-24 pb-16 overflow-hidden">
+        <div class="absolute inset-0 z-0">
+          <img id="hero-img" src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1600&q=80" alt="Ambiance" class="w-full h-full object-cover" />
+          <div class="absolute inset-0 bg-gradient-to-b from-[#090A0F]/80 via-[#090A0F]/70 to-[#090A0F]"></div>
+        </div>
+        <div class="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 w-full">
+          <div class="max-w-3xl">
+            <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 border border-amber-400/30 glass text-amber-300 text-xs sm:text-sm font-medium mb-5">
+              <span id="open-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              <span id="hero-hours">Open Daily: 11:00 – 23:00</span>
+            </div>
+            <h1 id="hero-name" class="font-serif text-4xl sm:text-6xl font-bold text-white leading-tight mb-4">Loading...</h1>
+            <p id="hero-tag" class="text-base sm:text-xl text-stone-300 max-w-2xl mb-8"></p>
+            <div class="flex flex-wrap gap-3">
+              <a href="#top-selling" class="px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#090A0F] font-semibold text-sm sm:text-base">Explore Menu</a>
+              <a href="#offers" class="px-6 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 glass font-medium text-sm sm:text-base">Today's Offers</a>
+              <a id="hero-dir" href="#contact" target="_blank" class="px-5 py-3 rounded-xl bg-[#101218]/80 text-amber-300 border border-amber-400/30 font-medium text-sm sm:text-base">Get Directions</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- LIVE OFFERS -->
+      <section id="offers" class="py-16 bg-[#101218]/60 border-y border-white/5">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6">
+          <span class="text-xs font-semibold uppercase tracking-[0.2em] text-amber-400">Exclusive Privileges</span>
+          <h2 class="font-serif text-3xl sm:text-4xl font-bold text-white mt-1 mb-8">Live Dining Offers</h2>
+          <div id="offers-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+        </div>
+      </section>
+
+      <!-- 4x4 FEATURED SHOWCASE -->
+      <section id="top-selling" class="py-16">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6">
+          <div class="text-center max-w-2xl mx-auto mb-10">
+            <span class="px-3.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-xs font-semibold uppercase tracking-[0.2em] text-amber-400">Chef's 4×4 Featured Grid</span>
+            <h2 class="font-serif text-3xl sm:text-5xl font-bold text-white mt-3">Signature Delicacies</h2>
+          </div>
+          <div id="top-grid" class="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6"></div>
+        </div>
+      </section>
+
+      <!-- 1x1 COMPLETE MENU (ALL REMAINING DISHES, INCLUDING UNAVAILABLE) -->
+      <section id="menu" class="py-16 bg-[#101218]/40 border-y border-white/5">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6">
+          <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
+            <div>
+              <span class="text-xs font-semibold uppercase tracking-[0.2em] text-amber-400">Complete À La Carte</span>
+              <h2 class="font-serif text-3xl sm:text-4xl font-bold text-white mt-1">All Menu Items</h2>
+            </div>
+            <div class="flex gap-2">
+              <input id="q-search" type="text" placeholder="Search dishes..." class="px-4 py-2 rounded-xl bg-[#171A23] border border-white/10 text-sm text-white outline-none focus:border-amber-500" />
+              <label class="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#171A23] border border-white/10 text-xs font-medium cursor-pointer">
+                <input id="q-veg" type="checkbox" class="accent-emerald-500" /><span>🟢 Veg</span>
+              </label>
+            </div>
+          </div>
+          <div id="cat-tabs" class="flex gap-2 overflow-x-auto no-sb pb-3 mb-5"></div>
+          <div id="menu-grid" class="grid grid-cols-1 gap-3 max-w-4xl"></div>
+        </div>
+      </section>
+
+      <!-- CONTACT & MAP -->
+      <section id="contact" class="py-16">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6">
+          <h2 class="font-serif text-3xl sm:text-4xl font-bold text-white text-center mb-10">Location &amp; Contact</h2>
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div class="lg:col-span-5 rounded-2xl p-6 bg-[#101218] border border-white/10 flex flex-col justify-between gap-5">
+              <div class="space-y-4 text-sm">
+                <div><div class="text-xs uppercase text-stone-400">Address</div><div id="c-addr" class="text-stone-200 mt-1">—</div></div>
+                <div><div class="text-xs uppercase text-stone-400">Dining Hours</div><div id="c-hours" class="text-stone-200 mt-1">—</div></div>
+                <div><div class="text-xs uppercase text-stone-400">Phone</div><a id="c-phone" href="#" class="text-amber-400 font-semibold mt-1 block">—</a></div>
+                <div><div class="text-xs uppercase text-stone-400">Email</div><a id="c-email" href="#" class="text-stone-200 mt-1 block">—</a></div>
+              </div>
+              <div class="grid grid-cols-2 gap-3 pt-4 border-t border-white/10">
+                <a id="btn-call" href="#" class="text-center py-2.5 rounded-xl bg-amber-500 text-[#090A0F] font-semibold text-sm">📞 Call Now</a>
+                <a id="btn-wa" href="#" target="_blank" class="text-center py-2.5 rounded-xl bg-emerald-600 text-white font-semibold text-sm">💬 WhatsApp</a>
+              </div>
+            </div>
+            <div class="lg:col-span-7 rounded-2xl overflow-hidden bg-[#101218] border border-white/10 min-h-[320px] relative">
+              <iframe id="c-map" class="w-full h-full min-h-[320px] border-0" loading="lazy" allowfullscreen></iframe>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="fixed top-20 right-4 z-50 hidden px-4 py-2.5 rounded-xl bg-amber-500 text-[#090A0F] font-semibold text-xs shadow-xl"></div>
+
+  <script>
+    const API_BASE = (window.RESTAURANT_API_BASE || '').replace(/\/$/, '');
+    let DATA = null, CAT = 'All', Q = '', VEG = false, timer = null;
+    let lastMenuVer = 0, lastWebVer = 0;
+
+    const esc = s => String(s||'').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.remove('hidden'); setTimeout(()=>t.classList.add('hidden'),2400); }
+    function copyCode(c){ navigator.clipboard?.writeText(c).catch(()=>{}); toast('Promo code "' + c + '" copied!'); }
+
+    if (API_BASE) document.getElementById('staff-link').href = API_BASE + '/';
+
+    async function loadSiteFull(){
+      try {
+        const res = await fetch(`${API_BASE}/api/public-menu?mode=website`);
+        if (!res.ok) return;
+        DATA = await res.json();
+        lastMenuVer = DATA.config?.menu_version || 1;
+        lastWebVer = DATA.config?.website_version || 1;
+        renderSite();
+        const sec = Math.max(15, Number(DATA.config?.website_refresh_sec || 60));
+        clearInterval(timer);
+        timer = setInterval(smartVersionCheck, sec * 1000);
+      } catch(e){}
+    }
+
+    // Smart Sync: Only downloads full menu if menu_version or website_version actually changed!
+    async function smartVersionCheck(){
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const res = await fetch(`${API_BASE}/api/public-menu?check=1`);
+        if (!res.ok) return;
+        const v = await res.json();
+        if (v.menu_version !== lastMenuVer || v.website_version !== lastWebVer) {
+          loadSiteFull();
+        }
+      } catch(e){}
+    }
+
+    function renderSite(){
+      if (!DATA) return;
+      const cfg = DATA.config || {};
+      if (DATA.website_offline) {
+        document.getElementById('live-shell').classList.add('hidden');
+        document.getElementById('offline-screen').classList.remove('hidden');
+        document.getElementById('off-name').textContent = cfg.name || 'Restaurant';
+        document.getElementById('off-logo').textContent = cfg.logo_emoji || '🍛';
+        document.getElementById('off-hours').textContent = `Daily Hours: ${cfg.open_time || '11:00'} – ${cfg.close_time || '23:00'}`;
+        return;
+      }
+      document.getElementById('offline-screen').classList.add('hidden');
+      document.getElementById('live-shell').classList.remove('hidden');
+
+      const wc = cfg.website_config || {}, cur = cfg.currency || '₹';
+      document.title = cfg.name + ' | ' + (cfg.shop_type || 'Fine Dining');
+      document.getElementById('meta-desc').setAttribute('content', wc.seo_description || cfg.tagline || '');
+      document.getElementById('nav-name').textContent = cfg.name;
+      document.getElementById('nav-type').textContent = cfg.shop_type || 'Fine Dining';
+      document.getElementById('nav-logo').innerHTML = cfg.logo_path ? `<img src="${esc(cfg.logo_path)}" class="w-full h-full object-cover">` : esc(cfg.logo_emoji || '🍛');
+      document.getElementById('hero-name').textContent = cfg.name;
+      document.getElementById('hero-tag').textContent = cfg.tagline || '';
+      if (wc.hero_image) document.getElementById('hero-img').src = wc.hero_image;
+
+      const openTxt = `${cfg.is_open_now ? 'Open Now' : 'Currently Closed'} · Daily ${cfg.open_time || '11:00'} – ${cfg.close_time || '23:00'}`;
+      document.getElementById('hero-hours').textContent = openTxt;
+      document.getElementById('open-dot').className = `w-2 h-2 rounded-full ${cfg.is_open_now ? 'bg-emerald-400' : 'bg-rose-500'}`;
+
+      // Contact & Map
+      document.getElementById('c-addr').textContent = wc.address || '—';
+      document.getElementById('c-hours').textContent = openTxt;
+      document.getElementById('c-phone').textContent = wc.phone || '—';
+      document.getElementById('c-phone').href = 'tel:' + (wc.phone || '').replace(/[^+\d]/g,'');
+      document.getElementById('btn-call').href = 'tel:' + (wc.phone || '').replace(/[^+\d]/g,'');
+      document.getElementById('btn-wa').href = 'https://wa.me/' + (wc.whatsapp || '').replace(/[^\d]/g,'');
+      document.getElementById('c-email').textContent = wc.email || '—';
+      document.getElementById('c-email').href = 'mailto:' + (wc.email || '');
+
+      let mapSrc = '', dirHref = '#contact';
+      if (wc.map_mode === 'embed' && wc.map_embed) { mapSrc = wc.map_embed; dirHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(wc.address||'')}`; }
+      else if (wc.map_mode === 'coords' && wc.map_lat && wc.map_lng) { mapSrc = `https://maps.google.com/maps?q=${wc.map_lat},${wc.map_lng}&z=15&output=embed`; dirHref = `https://www.google.com/maps/dir/?api=1&destination=${wc.map_lat},${wc.map_lng}`; }
+      else { const q = encodeURIComponent(wc.map_query || wc.address || 'Ahmedabad'); mapSrc = `https://maps.google.com/maps?q=${q}&z=14&output=embed`; dirHref = `https://www.google.com/maps/search/?api=1&query=${q}`; }
+      if (document.getElementById('c-map').src !== mapSrc) document.getElementById('c-map').src = mapSrc;
+      document.getElementById('hero-dir').href = dirHref;
+
+      // Offers
+      const offers = DATA.offers || [];
+      document.getElementById('offers-grid').innerHTML = offers.length ? offers.map(o => `
+        <div class="rounded-2xl p-6 bg-[#171A23] border border-amber-500/25 flex flex-col justify-between">
+          <div>
+            <div class="flex justify-between items-center mb-3">
+              <span class="px-3 py-1 rounded-full text-xs font-bold bg-amber-500 text-[#090A0F]">${esc(o.badge)}</span>
+              ${o.valid_until ? `<span class="text-xs text-stone-400">Till ${esc(o.valid_until)}</span>` : ''}
+            </div>
+            <h3 class="font-serif text-xl font-bold text-white mb-2">${esc(o.title)}</h3>
+            <p class="text-sm text-stone-300 mb-4">${esc(o.description)}</p>
+          </div>
+          <div class="pt-3 border-t border-white/10 flex justify-between items-center">
+            <span class="text-xs uppercase text-stone-400">Promo Code</span>
+            <button onclick="copyCode('${esc(o.code)}')" class="px-3 py-1 rounded-lg bg-amber-500/15 border border-dashed border-amber-500 text-amber-300 font-mono text-xs font-bold">${esc(o.code)} 📋</button>
+          </div>
+        </div>
+      `).join('') : '<div class="col-span-full text-stone-400 text-sm">No active offers right now.</div>';
+
+      // 4x4 Featured Grid (Admin-selected web_featured, shows even if unavailable with badge)
+      const items = DATA.menu_items || [];
+      const featured = items.filter(i => i.web_featured);
+      const showcase = featured.length ? featured : items.filter(i => i.is_special);
+      document.getElementById('top-grid').innerHTML = showcase.length ? showcase.map(i => {
+        const unavail = !i.available || (i.stock_count !== null && i.stock_count <= 0);
+        return `<div class="rounded-2xl overflow-hidden bg-[#101218] border border-white/10 flex flex-col ${unavail ? 'opacity-65' : ''}">
+          <div class="relative aspect-[4/3] bg-[#171A23] flex items-center justify-center text-4xl">
+            ${i.photo_path ? `<img src="${esc(i.photo_path)}" loading="lazy" class="w-full h-full object-cover">` : esc(i.emoji || '🍛')}
+            ${unavail ? `<span class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white">Currently Unavailable</span>` : ''}
+            <span class="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#090A0F]/85 text-amber-400 border border-amber-400/30">${cur}${i.price}</span>
+          </div>
+          <div class="p-3.5">
+            <h3 class="font-serif font-bold text-white text-base truncate">${esc(i.name)}</h3>
+            <p class="text-xs text-stone-400 line-clamp-2 mt-1">${esc(i.description)}</p>
+          </div>
+        </div>`;
+      }).join('') : '<div class="col-span-full text-center text-stone-400 text-sm">Select dishes for the 4×4 grid in Admin → Public Website CMS.</div>';
+
+      // Categories & 1x1 Complete Menu
+      const cats = [{ id: 'All', name: 'All' }, ...(DATA.categories || [])];
+      document.getElementById('cat-tabs').innerHTML = cats.map(c => `
+        <button onclick="CAT='${c.id}';renderMenu()" class="px-4 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${CAT===c.id?'bg-amber-500 text-[#090A0F]':'bg-[#171A23] text-stone-300 border border-white/10'}">${esc(c.name)}</button>
+      `).join('');
+      renderMenu();
+    }
+
+    function renderMenu(){
+      const cur = DATA?.config?.currency || '₹';
+      const featuredIds = new Set((DATA?.menu_items || []).filter(i => i.web_featured).map(i => i.id));
+      const list = (DATA?.menu_items || []).filter(i => {
+        if (featuredIds.has(i.id)) return false; // 1x1 list shows all non-4x4 dishes
+        if (CAT !== 'All' && i.category_id !== CAT) return false;
+        if (VEG && i.dietary !== 'veg') return false;
+        if (Q && !(i.name + ' ' + i.description).toLowerCase().includes(Q)) return false;
+        return true;
+      });
+      document.getElementById('menu-grid').innerHTML = list.map(i => {
+        const unavail = !i.available || (i.stock_count !== null && i.stock_count <= 0);
+        return `<div class="flex items-center gap-3.5 p-3.5 rounded-xl bg-[#101218] border border-white/10 ${unavail ? 'opacity-65' : ''}">
+          <div class="w-16 h-16 rounded-xl bg-[#171A23] flex items-center justify-center text-2xl shrink-0 overflow-hidden">
+            ${i.photo_path ? `<img src="${esc(i.photo_path)}" loading="lazy" class="w-full h-full object-cover">` : esc(i.emoji || '🍛')}
+          </div>
+          <div class="flex-1 min-w-0">
+            <div class="flex justify-between items-center gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <b class="text-sm sm:text-base text-white truncate">${esc(i.name)}</b>
+                ${unavail ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-600/90 text-white shrink-0">Unavailable</span>` : ''}
+              </div>
+              <span class="text-sm sm:text-base font-bold text-amber-400 shrink-0">${cur}${i.price}</span>
+            </div>
+            <p class="text-xs text-stone-400 line-clamp-2 mt-1">${esc(i.description)}</p>
+          </div>
+        </div>`;
+      }).join('') || '<div class="text-center text-stone-400 py-8 text-sm">No dishes found in this category.</div>';
+    }
+
+    document.getElementById('q-search').addEventListener('input', e => { Q = e.target.value.trim().toLowerCase(); renderMenu(); });
+    document.getElementById('q-veg').addEventListener('change', e => { VEG = e.target.checked; renderMenu(); });
+    loadSiteFull();
+  </script>
+</body>
+</html>

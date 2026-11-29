@@ -1,4 +1,4 @@
-const { getAdminDB, pepperPassword, getClientIp, setAuthCookie, clearAuthCookie, verifyAuth, checkRateLimit, logAudit } = require('./_lib/security');
+const { getAdminDB, pepperPassword, getClientIp, setAuthCookie, clearAuthCookie, verifyAuth, checkRateLimit, logAudit, cleanText } = require('./_lib/security');
 
 module.exports = async (req, res) => {
   try {
@@ -16,27 +16,37 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
-    // Change Password (Old Password + 2x New Password, min 6 chars)
+    // Update Email/Login ID and/or Password (verifies current password, min 6 chars)
     if (req.method === 'PUT') {
       const session = verifyAuth(req);
       if (!session) return res.status(401).json({ error: 'Unauthorized.' });
-      const rl = await checkRateLimit(`chpass:${session.id}`, 5, 300);
+      const rl = await checkRateLimit(`chcred:${session.id}`, 6, 300);
       if (!rl.allowed) return res.status(429).json({ error: `Too many attempts. Wait ${rl.retryAfter}s.` });
 
       const oldPass = String(req.body?.old_password || '');
+      const newLoginId = cleanText(req.body?.new_login_id || '', 100).toLowerCase();
       const newPass = String(req.body?.new_password || '');
       const confirmPass = String(req.body?.confirm_password || '');
-      if (newPass.length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters.' });
-      if (newPass !== confirmPass) return res.status(400).json({ error: 'New password and confirmation do not match.' });
 
-      const { data: ok, error } = await db.rpc('change_staff_password', {
+      if (!oldPass) return res.status(400).json({ error: 'Current password is required.' });
+      if (newPass && newPass.length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+      if (newPass && newPass !== confirmPass) return res.status(400).json({ error: 'New password and confirmation do not match.' });
+      if (!newLoginId && !newPass) return res.status(400).json({ error: 'Enter a new Email/Login ID or a new Password.' });
+
+      const { data, error } = await db.rpc('update_staff_credentials', {
         p_user_id: session.id,
         p_old_password: pepperPassword(oldPass),
-        p_new_password: pepperPassword(newPass)
+        p_new_login_id: newLoginId || null,
+        p_new_password: newPass ? pepperPassword(newPass) : null
       });
-      if (error || !ok) return res.status(400).json({ error: 'Old password is incorrect.' });
-      await logAudit(session, 'password_changed', {}, ip);
-      return res.status(200).json({ ok: true });
+      if (error || !data || !data.length) {
+        return res.status(400).json({ error: error?.message || 'Current password is incorrect or Login ID already in use.' });
+      }
+      const updated = data[0];
+      const payload = { id: updated.id, login_id: updated.login_id, name: updated.name, role: updated.role, assigned_zone: updated.assigned_zone || 'All' };
+      setAuthCookie(res, payload);
+      await logAudit(payload, 'credentials_updated', { login_id: updated.login_id, password_changed: Boolean(newPass) }, ip);
+      return res.status(200).json({ ok: true, user: payload });
     }
 
     if (req.method === 'POST') {

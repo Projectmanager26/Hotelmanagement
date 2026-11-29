@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Restaurant OS Pro v5.1</title>
+  <title>Restaurant OS Pro v6.0</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@400;500;600;700;800&family=Syne:wght@700;800&display=swap" rel="stylesheet">
@@ -28,6 +28,8 @@
   <symbol id="i-bag" viewBox="0 0 24 24"><path d="M6 7h12l1 13H5L6 7z"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".9" fill="currentColor" stroke="none"/><circle cx="17.5" cy="10.5" r=".9" fill="currentColor" stroke="none"/><circle cx="8.5" cy="7.5" r=".9" fill="currentColor" stroke="none"/><circle cx="6.5" cy="12.5" r=".9" fill="currentColor" stroke="none"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C22 6.01 17.46 2 12 2Z"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 </svg>
 
@@ -52,7 +54,7 @@
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-mark" id="brandMark">🍛</div>
-        <div class="brand-txt"><strong id="brandName">Restaurant OS</strong><span id="brandTag">Pro v5.1</span></div>
+        <div class="brand-txt"><strong id="brandName">Restaurant OS</strong><span id="brandTag">Pro v6.0</span></div>
       </div>
       <div class="role-switch">
         <div class="role-ico" id="roleIco">AD</div>
@@ -71,7 +73,8 @@
       </div>
       <nav class="nav" id="nav"></nav>
       <div class="sidebar-foot">
-        <button class="preview-btn" onclick="App.openCustomer('T-01')">📱 Preview Customer Menu</button>
+        <button class="preview-btn" onclick="App.openCustomer('T-01')">📱 Preview Table QR Menu</button>
+        <a href="/website" target="_blank" class="apk-btn">🌐 Open Public Website</a>
         <a href="/assets/restaurant-os-staff.apk" download class="apk-btn">📥 Download Staff APK</a>
       </div>
     </aside>
@@ -140,14 +143,7 @@
 <div class="customer-wrap" id="customerApp" data-cust-theme="midnight">
   <div class="customer-bar" id="custTopBar">
     <button class="btn btn-ghost btn-sm" onclick="App.backToConsole()">← Back to Console</button>
-    <select id="custThemeSel" class="oselect" onchange="CustomerApp.setCustTheme(this.value)" title="B1 Customer Theme">
-      <option value="midnight">🎨 B1: Midnight (Default)</option>
-      <option value="sunset">🎨 B1: Sunset</option>
-      <option value="arctic">🎨 B1: Arctic</option>
-      <option value="mocha">🎨 B1: Mocha</option>
-      <option value="neon">🎨 B1: Neon</option>
-      <option value="auto">🖥️ Browser Auto</option>
-    </select>
+<span class="cell-sub">Customer Theme Locked by Admin</span>
   </div>
   <div class="phone-frame"><div class="phone-screen" id="phoneScreen"></div></div>
 </div>

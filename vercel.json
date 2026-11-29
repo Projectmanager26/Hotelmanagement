@@ -33,6 +33,10 @@
       "destination": "/api/$1"
     },
     {
+      "source": "/website",
+      "destination": "/public/website.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/public/$1"
     }

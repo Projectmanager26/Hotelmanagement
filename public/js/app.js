@@ -12,6 +12,7 @@
   const state = {
     data: null,
     view: 'dashboard',
+    webTab: 'live',
     previewRole: '',
     menuCatId: null,
     dragData: null,
@@ -71,6 +72,8 @@
       { id: 'customers', label: 'Customers & Loyalty', icon: 'users' },
       { id: 'menu', label: 'Menu & 3D Editor', icon: 'book' },
       { id: 'tables', label: 'Tables, Geo & QR', icon: 'grid' },
+      { id: 'offers', label: 'Live Offers', icon: 'tag' },
+      { id: 'website', label: 'Public Website CMS', icon: 'globe' },
       { id: 'services', label: 'Custom Services', icon: 'star' },
       { id: 'feedback', label: 'Feedback', icon: 'star' },
       { id: 'staff', label: 'Staff & Roles', icon: 'users' },
@@ -88,6 +91,8 @@
       { id: 'customers', label: 'Customers & Loyalty', icon: 'users' },
       { id: 'menu', label: 'Menu & 3D Editor', icon: 'book' },
       { id: 'tables', label: 'Tables, Geo & QR', icon: 'grid' },
+      { id: 'offers', label: 'Live Offers', icon: 'tag' },
+      { id: 'website', label: 'Public Website CMS', icon: 'globe' },
       { id: 'services', label: 'Custom Services', icon: 'star' },
       { id: 'feedback', label: 'Feedback', icon: 'star' },
       { id: 'staff', label: 'Staff & Roles', icon: 'users' },
@@ -105,6 +110,8 @@
       { id: 'customers', label: 'Customers', icon: 'users' },
       { id: 'menu', label: 'Menu Editor', icon: 'book' },
       { id: 'tables', label: 'Tables & QR', icon: 'grid' },
+      { id: 'offers', label: 'Live Offers', icon: 'tag' },
+      { id: 'website', label: 'Public Website CMS', icon: 'globe' },
       { id: 'services', label: 'Custom Services', icon: 'star' },
       { id: 'feedback', label: 'Feedback', icon: 'star' }
     ];
@@ -120,43 +127,69 @@
     ];
   }
 
-  async function syncConsole(firstLoad = false) {
+  const loadedScopes = new Set();
+  function startPollTimer() {
+    clearInterval(state.pollTimer);
+    const sec = Math.max(5, Number(state.data?.config?.dashboard_refresh_sec || 15));
+    state.pollTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') syncConsole(false, 'live');
+    }, sec * 1000);
+  }
+
+  async function syncConsole(firstLoad = false, scope = null) {
     try {
-      const data = await API.getConsole();
-      state.data = data;
+      const targetScope = scope || (firstLoad ? state.view : 'live');
+      const incoming = await API.getConsole(targetScope);
+      if (!state.data) {
+        state.data = {
+          user: incoming.user, config: incoming.config,
+          staff_users: [], categories: [], menu_items: [], dining_tables: [],
+          open_sessions: [], custom_services: [], offers: [], orders: [],
+          service_pings: [], feedback: [], reservations: [], inventory: [], customers: []
+        };
+      }
+      // Merge only the fetched slices so we never wipe cached tabs
+      Object.keys(incoming).forEach(k => {
+        if (k !== 'scope' && incoming[k] !== undefined && incoming[k] !== null) state.data[k] = incoming[k];
+      });
+      if (targetScope !== 'live') loadedScopes.add(targetScope);
+
+      const data = state.data;
       if (data.config?.voice_accent) VoiceEngine.setAccent(data.config.voice_accent);
+      if (firstLoad) startPollTimer();
 
       const role = effRole();
       const rc = getRC();
       const handlesChef = role === 'chef' || (!rc.chef_enabled && role === 'manager') || (!rc.chef_enabled && !rc.manager_enabled && role === 'admin');
       const handlesWaiter = role === 'waiter' || (!rc.waiter_enabled && role === 'manager') || (!rc.waiter_enabled && !rc.manager_enabled && role === 'admin');
-      const myZone = data.user.assigned_zone || 'All';
+      const myZone = data.user?.assigned_zone || 'All';
 
       if (!firstLoad) {
-        data.orders.forEach(o => {
+        (data.orders || []).forEach(o => {
           if (o.status === 'new' && !state.knownOrderIds.has(o.id) && handlesChef) {
             VoiceEngine.announceNewOrder(o.table_name, o.items);
+            toast(`🔥 New Order ${o.order_code} — ${o.table_name} (${o.guest_name || 'Guest'})`);
             if (!$('#chefPopup').classList.contains('open')) openChefPopup(o);
           }
           if (o.status === 'ready' && !state.knownReadyIds.has(o.id) && handlesWaiter) {
             if (myZone === 'All' || o.table_zone === myZone || o.source === 'counter') {
               VoiceEngine.announceOrderReady(o.table_name, o.order_code);
-              toast(`🛎️ Order Ready for ${o.table_name}!`);
+              toast(`✅ Order ${o.order_code} Ready — ${o.table_name} (${o.guest_name || 'Guest'})`);
             }
           }
         });
-        data.service_pings.forEach(p => {
+        (data.service_pings || []).forEach(p => {
           if (!state.knownPingIds.has(p.id) && (handlesWaiter || role === 'manager' || role === 'admin')) {
             if (myZone === 'All' || p.table_zone === myZone) {
               VoiceEngine.announcePing(p.table_name, p.label);
-              toast(`🔔 Table ${p.table_name}: ${p.label}`);
+              toast(`🔔 Service Request — ${p.table_name} (${p.guest_name || 'Guest'}): ${p.label}`);
             }
           }
         });
       }
-      state.knownOrderIds = new Set(data.orders.map(o => o.id));
-      state.knownReadyIds = new Set(data.orders.filter(o => o.status === 'ready').map(o => o.id));
-      state.knownPingIds = new Set(data.service_pings.map(p => p.id));
+      state.knownOrderIds = new Set((data.orders || []).map(o => o.id));
+      state.knownReadyIds = new Set((data.orders || []).filter(o => o.status === 'ready').map(o => o.id));
+      state.knownPingIds = new Set((data.service_pings || []).map(p => p.id));
 
       if (!firstLoad && isEditingForm()) return;
       render();
@@ -336,7 +369,7 @@
                 <div class="chart-y"><span>${money(maxRev)}</span><span>${money(Math.round(maxRev*0.5))}</span><span>0</span></div>
                 <div class="chart-main">
                   <div class="chart-area">
-                    <svg class="chart-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+                    <svg class="chart-svg" width="100%" height="165" viewBox="0 0 100 100" preserveAspectRatio="none" style="display:block">
                       <defs><linearGradient id="rosGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--accent)" stop-opacity="0.24"/><stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
                       <line x1="0" y1="25" x2="100" y2="25" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
                       <line x1="0" y1="50" x2="100" y2="50" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
@@ -704,6 +737,102 @@
         </div></div></div>`;
     },
 
+    offers() {
+      const d = state.data;
+      const list = d.offers || [];
+      return `<div class="card">
+        <div class="card-head"><div><h3>🎁 Live Offers Manager (${list.length})</h3><div class="sub">Displayed on Table QR Menus and your Public Website</div></div><div class="spacer"></div><button class="btn btn-primary btn-sm" onclick="App.offerModal()">+ Add Offer</button></div>
+        <div class="card-body">
+          ${list.map(o => `<div class="setting-row">
+            <span class="badge b-amber">${esc(o.badge)}</span>
+            <div class="txt"><b>${esc(o.title)} · <code>${esc(o.code)}</code></b><small>${esc(o.description)} ${o.valid_until ? '· Valid till ' + esc(o.valid_until) : ''}</small></div>
+            <label class="switch"><input type="checkbox" ${o.active?'checked':''} onchange="App.toggleOffer('${o.id}',this.checked)"><span class="slider"></span></label>
+            <button class="btn btn-ghost btn-xs" onclick="App.offerModal('${o.id}')">Edit</button>
+            <button class="btn btn-danger btn-xs" onclick="App.deleteOffer('${o.id}')">✕</button>
+          </div>`).join('') || '<div class="note">No offers created yet. Click "+ Add Offer" to create your first promo.</div>'}
+        </div>
+      </div>`;
+    },
+
+    website() {
+      const d = state.data;
+      const cfg = d.config || {};
+      const wc = cfg.website_config || {};
+      const isLive = wc.enabled !== false;
+      const items = d.menu_items || [];
+      const featCnt = items.filter(m => m.web_featured).length;
+
+      return `
+        <div class="card mb" style="border-color:${isLive?'var(--ok)':'var(--warn)'}">
+          <div class="card-head">
+            <div>
+              <h3>🌐 Public Website Editor &amp; Live Control</h3>
+              <div class="sub">Status: <b style="color:${isLive?'var(--ok)':'var(--warn)'}">${isLive ? '🟢 LIVE & PUBLIC' : '⏸️ OFFLINE (MAINTENANCE)'}</b> · Smart Version v${cfg.website_version || 1}</div>
+            </div>
+            <div class="spacer"></div>
+            <button class="btn btn-sm ${isLive?'btn-danger':'btn-success'}" onclick="App.publishWebsiteLive(${!isLive})">${isLive ? '⏸️ Take Offline' : '🚀 Go Live'}</button>
+            <button class="btn btn-primary btn-sm" onclick="App.publishWebsiteLive(true)">⚡ Publish Live Update Now</button>
+            <a href="/website" target="_blank" class="btn btn-ghost btn-sm">↗ Open /website</a>
+          </div>
+          <div style="display:flex;gap:6px;padding:10px 18px;background:var(--panel-2);border-top:1px solid var(--line)">
+            <button class="btn btn-xs ${state.webTab==='live'?'btn-primary':'btn-ghost'}" onclick="App.setWebTab('live')">⚙️ Settings &amp; Refresh Timer</button>
+            <button class="btn btn-xs ${state.webTab==='grid'?'btn-primary':'btn-ghost'}" onclick="App.setWebTab('grid')">🖼️ 4×4 Grid vs 1×1 List (${featCnt} Featured)</button>
+            <button class="btn btn-xs ${state.webTab==='contact'?'btn-primary':'btn-ghost'}" onclick="App.setWebTab('contact')">📍 Contact &amp; Map</button>
+          </div>
+        </div>
+
+        ${state.webTab === 'grid' ? `<div class="card">
+          <div class="card-head"><div><h3>🖼️ Choose Dishes for 4×4 Featured Grid vs 1×1 Compact List</h3><div class="sub">All DB dishes show on your public website (even if currently unavailable, marked with an Unavailable badge)</div></div></div>
+          <div class="table-wrap"><table><thead><tr><th>Dish</th><th>Price</th><th>DB Status</th><th>Website Placement</th></tr></thead><tbody>
+            ${items.map(m => `<tr>
+              <td><b>${esc(m.emoji||'🍛')} ${esc(m.name)}</b><div class="cell-sub">${esc(m.description||'')}</div></td>
+              <td><b>${money(m.price)}</b></td>
+              <td><span class="badge ${m.available?'b-green':'b-red'}">${m.available?'Available':'Unavailable'}</span></td>
+              <td>
+                <button class="btn btn-xs ${m.web_featured?'btn-primary':'btn-ghost'}" onclick="App.toggleWebFeatured('${m.id}',${!m.web_featured})">
+                  ${m.web_featured ? '★ 4×4 Featured Grid' : '1×1 Compact List (Tap to Feature)'}
+                </button>
+              </td>
+            </tr>`).join('') || '<tr><td colspan="4" class="cell-sub">No dishes in menu yet.</td></tr>'}
+          </tbody></table></div>
+        </div>` : state.webTab === 'contact' ? `<div class="card">
+          <div class="card-head"><div><h3>📍 Public Website Contact &amp; Interactive Map</h3></div></div>
+          <div class="card-body" style="max-width:660px">
+            <div class="form-row">
+              <div class="field"><label>Public Phone Number</label><input id="wPhone" value="${esc(wc.phone||'')}"></div>
+              <div class="field"><label>WhatsApp Number (digits only)</label><input id="wWa" value="${esc(wc.whatsapp||'')}"></div>
+            </div>
+            <div class="form-row">
+              <div class="field"><label>Public Contact Email</label><input id="wEmail" value="${esc(wc.email||'')}"></div>
+              <div class="field"><label>Map Mode</label><select id="wMapMode">
+                <option value="query" ${wc.map_mode==='query'?'selected':''}>City / Address Query</option>
+                <option value="coords" ${wc.map_mode==='coords'?'selected':''}>Latitude / Longitude</option>
+                <option value="embed" ${wc.map_mode==='embed'?'selected':''}>Google Maps Embed URL</option>
+              </select></div>
+            </div>
+            <div class="field"><label>Full Street Address</label><textarea id="wAddr" rows="2">${esc(wc.address||'')}</textarea></div>
+            <div class="field"><label>Map Search Query</label><input id="wMapQ" value="${esc(wc.map_query||'')}"></div>
+            <div class="form-row">
+              <div class="field"><label>Map Latitude</label><input id="wLat" value="${esc(wc.map_lat||'')}"></div>
+              <div class="field"><label>Map Longitude</label><input id="wLng" value="${esc(wc.map_lng||'')}"></div>
+            </div>
+            <div class="field"><label>Google Maps Embed URL (optional)</label><input id="wEmb" value="${esc(wc.map_embed||'')}"></div>
+            <button class="btn btn-primary" onclick="App.saveWebsiteConfig()">Save Contact &amp; Publish</button>
+          </div>
+        </div>` : `<div class="card">
+          <div class="card-head"><div><h3>⚙️ Hero, SEO &amp; Smart Versioned Refresh Timer</h3></div></div>
+          <div class="card-body" style="max-width:660px">
+            <div class="form-row">
+              <div class="field"><label>Hero Background Image URL</label><input id="wHero" value="${esc(wc.hero_image||'')}"></div>
+              <div class="field"><label>Website Version Check Timer (sec, min 15s)</label><input id="wRef" type="number" min="15" max="600" value="${cfg.website_refresh_sec||60}"></div>
+            </div>
+            <div class="field"><label>SEO Meta Description</label><textarea id="wSeo" rows="2">${esc(wc.seo_description||'')}</textarea></div>
+            <button class="btn btn-primary" onclick="App.saveWebsiteConfig()">Save &amp; Publish Live</button>
+          </div>
+        </div>`}
+      `;
+    },
+
     services() {
       const d = state.data;
       return `<div class="card">
@@ -781,6 +910,26 @@
         <button class="btn btn-primary" onclick="App.saveBranding()">Save All Branding & Voice</button>
       </div></div>
       <div class="card" style="margin-top:12px">
+        <div class="card-head"><div><h3>⏱️ Daily Live Hours, Refresh Timers &amp; Customer Theme</h3><div class="sub">Control peak-time speed, daily open/close timing, and lock the Customer QR theme</div></div></div>
+        <div class="card-body" style="max-width:620px">
+          <div class="form-row">
+            <div class="field"><label>Daily Open Time</label><input id="opOpen" type="time" value="${esc(cfg.open_time||'11:00')}"></div>
+            <div class="field"><label>Daily Close Time</label><input id="opClose" type="time" value="${esc(cfg.close_time||'23:00')}"></div>
+          </div>
+          <div class="setting-row"><div class="txt"><b>Enforce Operating Hours</b><small>Block customer QR orders outside daily open/close hours</small></div><label class="switch"><input type="checkbox" id="opEnf" ${cfg.enforce_hours?'checked':''}><span class="slider"></span></label></div>
+          <div class="form-row" style="margin-top:12px">
+            <div class="field"><label>Dashboard Refresh Timer (sec, min 5s)</label><input id="opDashSec" type="number" min="5" max="300" value="${cfg.dashboard_refresh_sec||15}"></div>
+            <div class="field"><label>QR Menu Smart-Check Timer (sec, min 10s)</label><input id="opMenuSec" type="number" min="10" max="300" value="${cfg.menu_check_sec||30}"></div>
+          </div>
+          <div class="field"><label>Locked Customer QR Theme (Customers cannot change this)</label>
+            <select id="opCustTheme">
+              ${['midnight','sunset','arctic','mocha','neon'].map(t=>`<option value="${t}" ${(cfg.customer_theme||'midnight')===t?'selected':''}>B1 Orbital: ${t.charAt(0).toUpperCase()+t.slice(1)}</option>`).join('')}
+            </select>
+          </div>
+          <button class="btn btn-primary" onclick="App.saveOperations()">Save Timings, Timers &amp; Customer Theme</button>
+        </div>
+      </div>
+      <div class="card" style="margin-top:12px">
         <div class="card-head"><div><h3>🎨 Browser Theme & Custom Colors (Staff B2)</h3><div class="sub">Saved in your browser — pick a preset, follow your OS/browser, or create your own colors</div></div><div class="spacer"></div><button class="btn btn-ghost btn-sm" onclick="App.openCustomThemeModal()">🖌️ Custom Theme Picker</button></div>
         <div class="card-body">
           <div class="theme-chips">
@@ -838,25 +987,94 @@
         $('#loginScreen').classList.remove('open'); $('#consoleApp').style.display = 'flex';
         $('#loginPassInput').value = '';
         await syncConsole(true);
-        clearInterval(state.pollTimer);
-        state.pollTimer = setInterval(() => syncConsole(false), 4000);
+
       } catch (e) { toast(e.message); } finally { btn.disabled = false; btn.textContent = 'Sign In Securely'; }
     },
     async logout() { await API.logout(); showLogin(); },
     changePassModal() {
-      openModal('🔑 Change Password', 'Minimum 6 characters required', `
-        <div class="field"><label>Old Password</label><input id="cpOld" type="password"></div>
-        <div class="field"><label>New Password (min 6 chars)</label><input id="cpNew1" type="password"></div>
+      openModal('🔑 Account Credentials (Email & Password)', 'Verify your current password to update Login ID or Password', `
+        <div class="field"><label>Current Password *</label><input id="cpOld" type="password" placeholder="Required to save changes"></div>
+        <div class="field"><label>Login ID / Email (leave as-is to keep current)</label><input id="cpEmail" type="text" value="${esc(state.data?.user?.login_id || '')}"></div>
+        <div class="field"><label>New Password (optional, min 6 chars)</label><input id="cpNew1" type="password" placeholder="Leave blank to keep current password"></div>
         <div class="field"><label>Confirm New Password</label><input id="cpNew2" type="password"></div>
-      `, `<button class="btn btn-primary" onclick="App.savePassword()">Update Password</button>`);
+      `, `<button class="btn btn-primary" onclick="App.savePassword()">Save Account Credentials</button>`);
     },
     savePassword() {
       run(async () => {
-        await API.changePassword($('#cpOld').value, $('#cpNew1').value, $('#cpNew2').value);
-        closeModal(); toast('✅ Password updated securely!');
+        const res = await API.updateCredentials($('#cpOld').value, $('#cpEmail').value, $('#cpNew1').value, $('#cpNew2').value);
+        if (res.user) state.data.user = { ...state.data.user, ...res.user };
+        closeModal(); toast('✅ Account Email & Password updated!'); render();
       });
     },
-    nav(v) { state.view = v; $('#sidebar').classList.remove('open'); render(); },
+    nav(v) {
+      state.view = v; $('#sidebar').classList.remove('open'); render();
+      if (!loadedScopes.has(v)) syncConsole(false, v);
+    },
+    offerModal(id) {
+      const o = id ? (state.data.offers || []).find(x => x.id === id) : null;
+      openModal(o ? 'Edit Offer' : 'Add Live Offer', 'Shown on Table QR & Public Website', `
+        <div class="field"><label>Offer Title</label><input id="ofT" value="${esc(o?.title||'')}" placeholder="Royal Weekend Feast"></div>
+        <div class="form-row">
+          <div class="field"><label>Badge</label><input id="ofB" value="${esc(o?.badge||'20% OFF')}"></div>
+          <div class="field"><label>Promo Code</label><input id="ofC" value="${esc(o?.code||'SPECIAL20')}"></div>
+        </div>
+        <div class="field"><label>Description</label><textarea id="ofD" rows="2">${esc(o?.description||'')}</textarea></div>
+        <div class="field"><label>Valid Until</label><input id="ofV" type="date" value="${esc(o?.valid_until||'')}"></div>
+      `, `<button class="btn btn-primary" onclick="App.saveOffer('${id||''}')">Save Offer</button>`);
+    },
+    saveOffer(id) { run(async () => { await API.action('saveOffer', { id: id || undefined, title: $('#ofT').value, badge: $('#ofB').value, code: $('#ofC').value, description: $('#ofD').value, valid_until: $('#ofV').value, active: true }); closeModal(); toast('🎁 Offer saved!'); syncConsole(false, 'offers'); }); },
+    toggleOffer(id, active) { run(async () => { await API.action('toggleOffer', { id, active }); syncConsole(false, 'offers'); }); },
+    deleteOffer(id) { run(async () => { await API.action('deleteOffer', { id }); syncConsole(false, 'offers'); }); },
+    setWebTab(t) { state.webTab = t; render(); },
+    toggleWebFeatured(id, web_featured) {
+      run(async () => {
+        await API.action('toggleWebFeatured', { id, web_featured });
+        toast(web_featured ? '★ Added to 4×4 Featured Grid' : 'Moved to 1×1 Compact List');
+        syncConsole(false, 'website');
+      });
+    },
+    publishWebsiteLive(enabled) {
+      run(async () => {
+        await API.action('publishWebsiteLive', { enabled });
+        toast(enabled ? '🚀 Public Website is LIVE & updated!' : '⏸️ Public Website set to Offline');
+        syncConsole(false, 'website');
+      });
+    },
+    saveWebsiteConfig() {
+      const wc = state.data?.config?.website_config || {};
+      run(async () => {
+        await API.action('saveWebsiteConfig', {
+          enabled: wc.enabled !== false,
+          hero_image: $('#wHero') ? $('#wHero').value : wc.hero_image,
+          website_refresh_sec: $('#wRef') ? $('#wRef').value : (state.data?.config?.website_refresh_sec || 60),
+          seo_description: $('#wSeo') ? $('#wSeo').value : wc.seo_description,
+          phone: $('#wPhone') ? $('#wPhone').value : wc.phone,
+          whatsapp: $('#wWa') ? $('#wWa').value : wc.whatsapp,
+          email: $('#wEmail') ? $('#wEmail').value : wc.email,
+          address: $('#wAddr') ? $('#wAddr').value : wc.address,
+          map_mode: $('#wMapMode') ? $('#wMapMode').value : wc.map_mode,
+          map_query: $('#wMapQ') ? $('#wMapQ').value : wc.map_query,
+          map_lat: $('#wLat') ? $('#wLat').value : wc.map_lat,
+          map_lng: $('#wLng') ? $('#wLng').value : wc.map_lng,
+          map_embed: $('#wEmb') ? $('#wEmb').value : wc.map_embed
+        });
+        toast('🌐 Public Website saved & published live!'); syncConsole(false, 'website');
+      });
+    },
+    saveOperations() {
+      run(async () => {
+        await API.action('saveOperations', {
+          open_time: $('#opOpen').value, close_time: $('#opClose').value, enforce_hours: $('#opEnf').checked,
+          dashboard_refresh_sec: $('#opDashSec').value,
+          menu_check_sec: $('#opMenuSec') ? $('#opMenuSec').value : 30,
+          website_refresh_sec: state.data?.config?.website_refresh_sec || 60,
+          customer_theme: $('#opCustTheme').value
+        });
+        toast('⏱️ Timings, Smart Timers & Customer Theme saved!');
+        await syncConsole(false, 'branding');
+        startPollTimer();
+      });
+    },
     setPreviewRole(r) { state.previewRole = r; render(); },
     toggleDuty() { run(async () => { await API.action('toggleDuty', { on_duty: !state.data.user.on_duty }); toast('Shift updated'); syncConsole(true); }); },
     openDecision(id) { const o = state.data.orders.find(x => x.id === id); if (o) openChefPopup(o); },
@@ -1189,7 +1407,7 @@
     if (sess.authenticated) {
       $('#loginScreen').classList.remove('open'); $('#consoleApp').style.display = 'flex';
       await syncConsole(true);
-      state.pollTimer = setInterval(() => syncConsole(false), 4000);
+
     } else showLogin();
   }
   boot();

@@ -28,8 +28,8 @@ window.API = (function() {
     getSession: () => req('/api/auth'),
     login: (login_id, password) => req('/api/auth', { method: 'POST', body: JSON.stringify({ login_id, password }) }),
     logout: () => req('/api/auth', { method: 'DELETE' }),
-    changePassword: (old_password, new_password, confirm_password) => req('/api/auth', { method: 'PUT', body: JSON.stringify({ old_password, new_password, confirm_password }) }),
-    getConsole: () => req('/api/console'),
+    updateCredentials: (old_password, new_login_id, new_password, confirm_password) => req('/api/auth', { method: 'PUT', body: JSON.stringify({ old_password, new_login_id, new_password, confirm_password }) }),
+    getConsole: (scope = 'all') => req(`/api/console?scope=${encodeURIComponent(scope)}`),
     action: (action, payload) => req('/api/console', { method: 'POST', body: JSON.stringify({ action, payload }) }),
     sendReport: () => req('/api/send-report', { method: 'POST' }),
     uploadFile: async (file, folder = 'dishes') => {

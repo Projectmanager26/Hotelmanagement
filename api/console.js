@@ -6,6 +6,16 @@ async function resolveSafeStaffId(db, userId) {
   return data ? data.id : null;
 }
 
+async function bumpVersion(db, { menu = false, web = false } = {}) {
+  try {
+    const { data: cfg } = await db.from('restaurant_config').select('menu_version,website_version').eq('id', 1).single();
+    const patch = {};
+    if (menu) patch.menu_version = (cfg?.menu_version || 1) + 1;
+    if (web) patch.website_version = (cfg?.website_version || 1) + 1;
+    if (Object.keys(patch).length) await db.from('restaurant_config').update(patch).eq('id', 1);
+  } catch (e) {}
+}
+
 module.exports = async (req, res) => {
   try {
     const user = verifyAuth(req);
@@ -18,41 +28,64 @@ module.exports = async (req, res) => {
     const isMgr = isAdmin || user.role === 'manager';
 
     if (req.method === 'GET') {
-      const [cfgR, staffR, catsR, itemsR, tablesR, sessionsR, servicesR, ordersR, pingsR, fbR, resR, invR, custR, auditR] = await Promise.all([
+      const scope = String(req.query.scope || 'all').toLowerCase();
+      const empty = Promise.resolve({ data: null });
+
+      // Lightweight live poll: ONLY fetches active orders + open pings + tables/sessions (3 tiny queries!)
+      if (scope === 'live') {
+        const [ordersR, pingsR, tablesR, sessionsR] = await Promise.all([
+          db.from('orders').select('*').order('created_at', { ascending: false }).limit(120),
+          db.from('service_pings').select('*').eq('resolved', false).order('created_at', { ascending: false }),
+          db.from('dining_tables').select('*').order('name'),
+          db.from('table_sessions').select('*').eq('status', 'open')
+        ]);
+        return res.status(200).json({
+          scope: 'live',
+          orders: ordersR.data || [],
+          service_pings: pingsR.data || [],
+          dining_tables: tablesR.data || [],
+          open_sessions: sessionsR.data || []
+        });
+      }
+
+      const need = (list) => scope === 'all' || list.includes(scope);
+      const [cfgR, meR, staffR, catsR, itemsR, tablesR, sessionsR, servicesR, offersR, ordersR, pingsR, fbR, resR, invR, custR] = await Promise.all([
         db.from('restaurant_config').select('*').eq('id', 1).single(),
-        db.from('staff_users').select('id,login_id,name,role,assigned_zone,on_duty,last_clock_in,active,created_at').order('created_at'),
-        db.from('categories').select('*').order('sort_order'),
-        db.from('menu_items').select('*').order('sort_order'),
-        db.from('dining_tables').select('*').order('name'),
-        db.from('table_sessions').select('*').eq('status', 'open'),
-        db.from('custom_services').select('*').order('sort_order'),
-        db.from('orders').select('*').order('created_at', { ascending: false }).limit(300),
-        db.from('service_pings').select('*').eq('resolved', false).order('created_at', { ascending: false }),
-        db.from('customer_feedback').select('*').order('created_at', { ascending: false }).limit(100),
-        db.from('reservations').select('*').order('reserved_for', { ascending: true }).limit(100),
-        db.from('inventory_items').select('*').order('name'),
-        isMgr ? db.from('customers').select('*').order('lifetime_spend', { ascending: false }).limit(200) : Promise.resolve({ data: [] }),
-        isMgr ? db.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100) : Promise.resolve({ data: [] })
+        db.from('staff_users').select('id,on_duty,assigned_zone').eq('id', user.id).maybeSingle(),
+        need(['staff', 'subscription']) ? db.from('staff_users').select('id,login_id,name,role,assigned_zone,on_duty,last_clock_in,active,created_at').order('created_at') : empty,
+        need(['menu', 'counter']) ? db.from('categories').select('*').order('sort_order') : empty,
+        need(['menu', 'counter', 'website']) ? db.from('menu_items').select('*').order('sort_order') : empty,
+        need(['dashboard', 'matrix', 'tables', 'counter', 'reservations']) ? db.from('dining_tables').select('*').order('name') : empty,
+        need(['matrix', 'dashboard']) ? db.from('table_sessions').select('*').eq('status', 'open') : empty,
+        need(['services']) ? db.from('custom_services').select('*').order('sort_order') : empty,
+        need(['offers', 'website']) ? db.from('offers').select('*').order('sort_order') : empty,
+        need(['dashboard', 'kitchen', 'delivery', 'matrix']) ? db.from('orders').select('*').order('created_at', { ascending: false }).limit(200) : empty,
+        need(['delivery', 'matrix', 'kitchen']) ? db.from('service_pings').select('*').eq('resolved', false).order('created_at', { ascending: false }) : empty,
+        need(['dashboard', 'feedback']) ? db.from('customer_feedback').select('*').order('created_at', { ascending: false }).limit(80) : empty,
+        need(['reservations']) ? db.from('reservations').select('*').order('reserved_for', { ascending: true }).limit(80) : empty,
+        need(['inventory']) ? db.from('inventory_items').select('*').order('name') : empty,
+        (isMgr && need(['customers'])) ? db.from('customers').select('*').order('lifetime_spend', { ascending: false }).limit(150) : empty
       ]);
 
-      const me = (staffR.data || []).find(s => s.id === user.id);
-      return res.status(200).json({
-        user: { ...user, on_duty: me?.on_duty || false, assigned_zone: me?.assigned_zone || 'All' },
-        config: cfgR.data,
-        staff_users: staffR.data || [],
-        categories: catsR.data || [],
-        menu_items: itemsR.data || [],
-        dining_tables: tablesR.data || [],
-        open_sessions: sessionsR.data || [],
-        custom_services: servicesR.data || [],
-        orders: ordersR.data || [],
-        service_pings: pingsR.data || [],
-        feedback: fbR.data || [],
-        reservations: resR.data || [],
-        inventory: invR.data || [],
-        customers: custR.data || [],
-        audit_logs: auditR.data || []
-      });
+      const out = {
+        scope,
+        user: { ...user, on_duty: meR.data?.on_duty || false, assigned_zone: meR.data?.assigned_zone || 'All' },
+        config: cfgR.data
+      };
+      if (staffR.data !== null) out.staff_users = staffR.data;
+      if (catsR.data !== null) out.categories = catsR.data;
+      if (itemsR.data !== null) out.menu_items = itemsR.data;
+      if (tablesR.data !== null) out.dining_tables = tablesR.data;
+      if (sessionsR.data !== null) out.open_sessions = sessionsR.data;
+      if (servicesR.data !== null) out.custom_services = servicesR.data;
+      if (offersR.data !== null) out.offers = offersR.data;
+      if (ordersR.data !== null) out.orders = ordersR.data;
+      if (pingsR.data !== null) out.service_pings = pingsR.data;
+      if (fbR.data !== null) out.feedback = fbR.data;
+      if (resR.data !== null) out.reservations = resR.data;
+      if (invR.data !== null) out.inventory = invR.data;
+      if (custR.data !== null) out.customers = custR.data;
+      return res.status(200).json(out);
     }
 
     if (req.method === 'POST') {
@@ -245,6 +278,7 @@ module.exports = async (req, res) => {
           if (patch.stock_count > 0) patch.available = true;
         }
         await db.from('menu_items').update(patch).eq('id', payload.id);
+        await bumpVersion(db, { menu: true, web: true });
         return res.status(200).json({ ok: true });
       }
 
@@ -348,6 +382,7 @@ module.exports = async (req, res) => {
         };
         if (payload.id) await db.from('categories').update(rec).eq('id', payload.id);
         else await db.from('categories').insert({ ...rec, sort_order: 99 });
+        await bumpVersion(db, { menu: true, web: true });
         return res.status(200).json({ ok: true });
       }
       if (action === 'deleteCategory') {
@@ -386,6 +421,7 @@ module.exports = async (req, res) => {
         };
         if (payload.id) await db.from('menu_items').update(rec).eq('id', payload.id);
         else await db.from('menu_items').insert({ ...rec, available: true, sort_order: 99 });
+        await bumpVersion(db, { menu: true, web: true });
         return res.status(200).json({ ok: true });
       }
       if (action === 'deleteItem') {
@@ -429,8 +465,83 @@ module.exports = async (req, res) => {
         return res.status(200).json({ ok: true });
       }
 
+      // ---- OFFERS MANAGER (Table QR + Public Website) ----
+      if (action === 'saveOffer') {
+        const rec = {
+          title: cleanText(payload.title, 90),
+          badge: cleanText(payload.badge || 'OFFER', 30),
+          code: cleanText(payload.code || 'SPECIAL', 30).toUpperCase(),
+          description: cleanText(payload.description, 260),
+          valid_until: payload.valid_until || null,
+          active: payload.active !== false
+        };
+        if (payload.id) await db.from('offers').update(rec).eq('id', payload.id);
+        else await db.from('offers').insert({ ...rec, sort_order: 99 });
+        await bumpVersion(db, { menu: true, web: true });
+        return res.status(200).json({ ok: true });
+      }
+      if (action === 'toggleOffer') {
+        await db.from('offers').update({ active: Boolean(payload.active) }).eq('id', payload.id);
+        await bumpVersion(db, { menu: true, web: true });
+        return res.status(200).json({ ok: true });
+      }
+      if (action === 'deleteOffer') {
+        await db.from('offers').delete().eq('id', payload.id);
+        return res.status(200).json({ ok: true });
+      }
+
       // ---- ADMIN / SUPER ADMIN ONLY ----
       if (!isAdmin) return res.status(403).json({ error: 'Admin permission required.' });
+
+      if (action === 'toggleWebFeatured') {
+        await db.from('menu_items').update({ web_featured: Boolean(payload.web_featured) }).eq('id', payload.id);
+        await bumpVersion(db, { web: true });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (action === 'publishWebsiteLive') {
+        const { data: cfg } = await db.from('restaurant_config').select('website_config').eq('id', 1).single();
+        const nextCfg = { ...(cfg?.website_config || {}), enabled: payload.enabled !== undefined ? Boolean(payload.enabled) : true };
+        await db.from('restaurant_config').update({ website_config: nextCfg }).eq('id', 1);
+        await bumpVersion(db, { menu: true, web: true });
+        return res.status(200).json({ ok: true, enabled: nextCfg.enabled });
+      }
+
+      if (action === 'saveWebsiteConfig') {
+        await db.from('restaurant_config').update({
+          website_refresh_sec: Math.min(600, Math.max(15, parseInt(payload.website_refresh_sec, 10) || 60)),
+          website_config: {
+            enabled: payload.enabled !== false,
+            hero_image: cleanText(payload.hero_image, 400),
+            seo_description: cleanText(payload.seo_description, 320),
+            phone: cleanText(payload.phone, 40),
+            whatsapp: cleanPhone(payload.whatsapp),
+            email: cleanText(payload.email, 100),
+            address: cleanText(payload.address, 240),
+            map_mode: ['query', 'coords', 'embed'].includes(payload.map_mode) ? payload.map_mode : 'query',
+            map_query: cleanText(payload.map_query, 180),
+            map_lat: cleanText(payload.map_lat, 30),
+            map_lng: cleanText(payload.map_lng, 30),
+            map_embed: cleanText(payload.map_embed, 500)
+          }
+        }).eq('id', 1);
+        await bumpVersion(db, { web: true });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (action === 'saveOperations') {
+        await db.from('restaurant_config').update({
+          open_time: cleanText(payload.open_time || '11:00', 10),
+          close_time: cleanText(payload.close_time || '23:00', 10),
+          enforce_hours: Boolean(payload.enforce_hours),
+          dashboard_refresh_sec: Math.min(300, Math.max(5, parseInt(payload.dashboard_refresh_sec, 10) || 15)),
+          website_refresh_sec: Math.min(600, Math.max(15, parseInt(payload.website_refresh_sec, 10) || 60)),
+          menu_check_sec: Math.min(300, Math.max(10, parseInt(payload.menu_check_sec, 10) || 30)),
+          customer_theme: ['midnight', 'sunset', 'arctic', 'mocha', 'neon'].includes(payload.customer_theme) ? payload.customer_theme : 'midnight'
+        }).eq('id', 1);
+        await bumpVersion(db, { menu: true, web: true });
+        return res.status(200).json({ ok: true });
+      }
 
       if (action === 'saveGeo') {
         await db.from('restaurant_config').update({

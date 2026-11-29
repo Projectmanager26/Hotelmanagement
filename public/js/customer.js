@@ -164,7 +164,7 @@ window.CustomerApp = (function() {
         const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
         if (cached && cached.config) {
           cState.data = cached;
-          document.documentElement.style.setProperty('--accent', cached.config.accent_color || '#ff6b35');
+          
           if (!cached.config.geo_enabled) render();
         } else renderSkeleton();
       } catch (e) { renderSkeleton(); }
@@ -173,7 +173,7 @@ window.CustomerApp = (function() {
       const fresh = await API.getPublicMenu(cState.tableName, cState.guest?.phone || '');
       cState.data = fresh;
       cState.tableName = fresh.table?.name || cState.tableName || 'T-01';
-      document.documentElement.style.setProperty('--accent', fresh.config.accent_color || '#ff6b35');
+      
       try { localStorage.setItem(CACHE_KEY, JSON.stringify(fresh)); } catch (e) {}
 
       if (!cState.geoChecked) {
@@ -216,9 +216,10 @@ window.CustomerApp = (function() {
         <div class="outlet">
           ${config.logo_path ? `<img src="${esc(config.logo_path)}" style="width:30px;height:30px;border-radius:8px;object-fit:cover">` : esc(config.logo_emoji)}
           <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(config.name)}</span>
-          <select onchange="CustomerApp.setLang(this.value)" style="background:rgba(255,255,255,.22);color:#fff;border:none;padding:4px 8px;border-radius:14px;font-size:11px;font-weight:800;outline:none">
+          <select onchange="CustomerApp.setLang(this.value)" style="background:var(--panel-2);color:var(--text);border:1px solid var(--line-strong);padding:4px 8px;border-radius:99px;font-size:11px;font-weight:700;outline:none">
             ${langs.map(l => `<option value="${esc(l.code)}" style="color:#111" ${cState.lang===l.code?'selected':''}>🌐 ${esc(l.label)}</option>`).join('')}
           </select>
+          <button onclick="CustomerApp.cycleCustTheme()" title="Switch Theme" style="width:28px;height:28px;border-radius:50%;background:var(--panel-2);border:1px solid var(--line-strong);display:grid;place-items:center;font-size:13px">🎨</button>
         </div>
         <div class="meta">
           <span class="pill">Table ${esc(tableDisplay)}</span>
@@ -471,7 +472,25 @@ window.CustomerApp = (function() {
   }
 
   return {
+    setCustTheme(mode, silent = false) {
+      const el = document.getElementById('customerApp');
+      if (!el) return;
+      const resolved = mode === 'auto'
+        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'midnight' : 'arctic')
+        : mode;
+      el.setAttribute('data-cust-theme', resolved);
+      const sel = document.getElementById('custThemeSel');
+      if (sel) sel.value = mode;
+      try { localStorage.setItem('ros_v5_cust_theme', mode); } catch(e) {}
+      if (!silent) window.showToast && window.showToast('Menu Theme: ' + mode.charAt(0).toUpperCase() + mode.slice(1));
+    },
+    cycleCustTheme() {
+      const modes = ['midnight', 'sunset', 'arctic', 'mocha', 'neon', 'auto'];
+      const cur = localStorage.getItem('ros_v5_cust_theme') || 'midnight';
+      this.setCustTheme(modes[(modes.indexOf(cur) + 1) % modes.length]);
+    },
     open(table) {
+      this.setCustTheme(localStorage.getItem('ros_v5_cust_theme') || 'midnight', true);
       cState.tableName = table || '';
       cState.view = 'menu';
       cState.geoChecked = false;

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="midnight">
+<html lang="en" data-theme="arctic">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -9,7 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@400;500;600;700;800&family=Syne:wght@700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
-<body data-theme="midnight">
+<body data-theme="arctic">
 
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></symbol>
@@ -100,12 +100,14 @@
         <div class="theme-anchor">
           <button class="icon-btn" title="5-Mode Appearance" onclick="App.toggleThemeMenu(event)"><svg class="i"><use href="#i-palette"/></svg></button>
           <div class="theme-menu" id="themeMenu">
-            <div class="theme-menu-head">Appearance</div>
+            <div class="theme-menu-head">Staff Appearance (B2)</div>
+            <button class="theme-opt active" data-mode="arctic" onclick="App.setTheme('arctic')"><span class="swatch sw-arctic"></span><span>Arctic (Default)</span></button>
             <button class="theme-opt" data-mode="midnight" onclick="App.setTheme('midnight')"><span class="swatch sw-midnight"></span><span>Midnight</span></button>
-            <button class="theme-opt" data-mode="arctic" onclick="App.setTheme('arctic')"><span class="swatch sw-arctic"></span><span>Arctic (Light)</span></button>
             <button class="theme-opt" data-mode="sunset" onclick="App.setTheme('sunset')"><span class="swatch sw-sunset"></span><span>Sunset</span></button>
             <button class="theme-opt" data-mode="mocha" onclick="App.setTheme('mocha')"><span class="swatch sw-mocha"></span><span>Mocha</span></button>
             <button class="theme-opt" data-mode="neon" onclick="App.setTheme('neon')"><span class="swatch sw-neon"></span><span>Neon</span></button>
+            <button class="theme-opt" data-mode="auto" onclick="App.setTheme('auto')"><span class="swatch sw-auto"></span><span>Browser Auto</span></button>
+            <button class="theme-opt" data-mode="custom" onclick="App.openCustomThemeModal()"><span class="swatch sw-custom"></span><span>Custom Colors…</span></button>
           </div>
         </div>
       </header>
@@ -135,9 +137,17 @@
 </div>
 
 <!-- B1 ORBITAL CUSTOMER QR APP -->
-<div class="customer-wrap" id="customerApp">
+<div class="customer-wrap" id="customerApp" data-cust-theme="midnight">
   <div class="customer-bar" id="custTopBar">
     <button class="btn btn-ghost btn-sm" onclick="App.backToConsole()">← Back to Console</button>
+    <select id="custThemeSel" class="oselect" onchange="CustomerApp.setCustTheme(this.value)" title="B1 Customer Theme">
+      <option value="midnight">🎨 B1: Midnight (Default)</option>
+      <option value="sunset">🎨 B1: Sunset</option>
+      <option value="arctic">🎨 B1: Arctic</option>
+      <option value="mocha">🎨 B1: Mocha</option>
+      <option value="neon">🎨 B1: Neon</option>
+      <option value="auto">🖥️ Browser Auto</option>
+    </select>
   </div>
   <div class="phone-frame"><div class="phone-screen" id="phoneScreen"></div></div>
 </div>

@@ -189,7 +189,6 @@
     const d = state.data; if (!d) return;
     const cfg = d.config; const user = d.user; const role = effRole();
 
-    document.documentElement.style.setProperty('--accent', cfg.accent_color || '#ff6b35');
     $('#brandMark').innerHTML = cfg.logo_path ? `<img src="${esc(cfg.logo_path)}">` : esc(cfg.logo_emoji || '🍛');
     $('#brandName').textContent = cfg.name;
     $('#brandTag').textContent = cfg.tagline || cfg.shop_type;
@@ -780,7 +779,21 @@
           <div class="setting-row" style="border:none"><div class="txt"><b>Show "Request Bill"</b></div><label class="switch"><input type="checkbox" id="bReqBill" ${cfg.show_request_bill_btn?'checked':''}><span class="slider"></span></label></div>
         </div>
         <button class="btn btn-primary" onclick="App.saveBranding()">Save All Branding & Voice</button>
-      </div></div>`;
+      </div></div>
+      <div class="card" style="margin-top:12px">
+        <div class="card-head"><div><h3>🎨 Browser Theme & Custom Colors (Staff B2)</h3><div class="sub">Saved in your browser — pick a preset, follow your OS/browser, or create your own colors</div></div><div class="spacer"></div><button class="btn btn-ghost btn-sm" onclick="App.openCustomThemeModal()">🖌️ Custom Theme Picker</button></div>
+        <div class="card-body">
+          <div class="theme-chips">
+            <button class="theme-chip" data-mode="arctic" onclick="App.setTheme('arctic')"><span class="swatch sw-arctic"></span>Arctic (Default)</button>
+            <button class="theme-chip" data-mode="midnight" onclick="App.setTheme('midnight')"><span class="swatch sw-midnight"></span>Midnight</button>
+            <button class="theme-chip" data-mode="sunset" onclick="App.setTheme('sunset')"><span class="swatch sw-sunset"></span>Sunset</button>
+            <button class="theme-chip" data-mode="mocha" onclick="App.setTheme('mocha')"><span class="swatch sw-mocha"></span>Mocha</button>
+            <button class="theme-chip" data-mode="neon" onclick="App.setTheme('neon')"><span class="swatch sw-neon"></span>Neon</button>
+            <button class="theme-chip" data-mode="auto" onclick="App.setTheme('auto')"><span class="swatch sw-auto"></span>Browser Auto</button>
+            <button class="theme-chip" data-mode="custom" onclick="App.openCustomThemeModal()"><span class="swatch sw-custom"></span>Custom</button>
+          </div>
+        </div>
+      </div>`;
     }
   };
 
@@ -1084,13 +1097,65 @@
     toggleVoice() { VoiceEngine.toggleMute(); render(); },
     testVoice() { VoiceEngine.test(effRole()); },
     toggleThemeMenu(e) { e.stopPropagation(); $('#themeMenu')?.classList.toggle('open'); },
-    setTheme(mode) {
-      document.documentElement.setAttribute('data-theme', mode);
-      document.body.setAttribute('data-theme', mode);
-      $$('.theme-opt').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+    applyCustomVars(vars) {
+      const root = document.documentElement.style;
+      const keys = ['--bg','--panel','--panel-2','--text','--accent','--accent-2'];
+      if (!vars) { keys.forEach(k => root.removeProperty(k)); return; }
+      Object.entries(vars).forEach(([k, v]) => { if (v) root.setProperty(k, v); });
+    },
+    setTheme(mode, silent = false) {
+      const resolved = mode === 'auto'
+        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'midnight' : 'arctic')
+        : (mode === 'custom' ? 'arctic' : mode);
+      document.documentElement.setAttribute('data-theme', resolved);
+      document.body.setAttribute('data-theme', resolved);
+      if (mode === 'custom') {
+        try {
+          const saved = JSON.parse(localStorage.getItem('ros_v5_custom_theme') || 'null');
+          if (saved) this.applyCustomVars(saved);
+        } catch(e) {}
+      } else {
+        this.applyCustomVars(null);
+      }
+      $$('.theme-opt, .theme-chip').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
       try { localStorage.setItem('ros_v5_theme', mode); } catch(e) {}
       $('#themeMenu')?.classList.remove('open');
-      toast('Theme: ' + mode.charAt(0).toUpperCase() + mode.slice(1));
+      if (!silent) toast('Staff Theme: ' + (mode === 'auto' ? 'Browser Auto (' + resolved + ')' : mode.charAt(0).toUpperCase() + mode.slice(1)));
+    },
+    openCustomThemeModal() {
+      $('#themeMenu')?.classList.remove('open');
+      let cur = { '--bg':'#F4F6F9', '--panel':'#FFFFFF', '--panel-2':'#F8FAFC', '--text':'#0F172A', '--accent':'#2563EB', '--accent-2':'#7C3AED' };
+      try { cur = Object.assign(cur, JSON.parse(localStorage.getItem('ros_v5_custom_theme') || '{}')); } catch(e) {}
+      openModal('🖌️ Custom Browser Theme (Staff B2)', 'Saved locally in your browser without affecting other devices', `
+        <div class="form-row">
+          <div class="field"><label>Page Background</label><input id="ctBg" type="color" value="${cur['--bg']}" style="height:40px"></div>
+          <div class="field"><label>Card / Panel Background</label><input id="ctPan" type="color" value="${cur['--panel']}" style="height:40px"></div>
+        </div>
+        <div class="form-row">
+          <div class="field"><label>Secondary Surface</label><input id="ctPan2" type="color" value="${cur['--panel-2']}" style="height:40px"></div>
+          <div class="field"><label>Primary Text Color</label><input id="ctTxt" type="color" value="${cur['--text']}" style="height:40px"></div>
+        </div>
+        <div class="form-row">
+          <div class="field"><label>Primary Accent</label><input id="ctAcc" type="color" value="${cur['--accent']}" style="height:40px"></div>
+          <div class="field"><label>Secondary Accent</label><input id="ctAcc2" type="color" value="${cur['--accent-2']}" style="height:40px"></div>
+        </div>
+      `, `
+        <button class="btn btn-ghost" onclick="App.setTheme('arctic');closeModal()">Reset to Arctic</button>
+        <button class="btn btn-primary" onclick="App.saveCustomTheme()">Apply Custom Theme</button>
+      `);
+    },
+    saveCustomTheme() {
+      const vars = {
+        '--bg': $('#ctBg').value,
+        '--panel': $('#ctPan').value,
+        '--panel-2': $('#ctPan2').value,
+        '--text': $('#ctTxt').value,
+        '--accent': $('#ctAcc').value,
+        '--accent-2': $('#ctAcc2').value
+      };
+      try { localStorage.setItem('ros_v5_custom_theme', JSON.stringify(vars)); } catch(e) {}
+      this.setTheme('custom');
+      closeModal();
     }
   };
 
@@ -1106,12 +1171,11 @@
   }
   setInterval(updateClock, 1000); updateClock();
   try {
-    const savedTheme = localStorage.getItem('ros_v5_theme');
-    if (savedTheme) {
-      document.documentElement.setAttribute('data-theme', savedTheme);
-      document.body.setAttribute('data-theme', savedTheme);
-      $$('.theme-opt').forEach(b => b.classList.toggle('active', b.dataset.mode === savedTheme));
-    }
+    const savedTheme = localStorage.getItem('ros_v5_theme') || 'arctic';
+    window.App.setTheme(savedTheme, true);
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (localStorage.getItem('ros_v5_theme') === 'auto') window.App.setTheme('auto', true);
+    });
   } catch (e) {}
 
   async function boot() {

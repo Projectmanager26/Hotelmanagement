@@ -323,15 +323,34 @@
         </div>
 
         <div class="card mb">
-          <div class="card-head"><div><h3>📈 7-Day Weekly Revenue & Order Trends</h3><div class="sub">Daily sales performance across the last 7 days</div></div></div>
+          <div class="card-head"><div><h3>📈 7-Day Weekly Revenue & Order Trends</h3><div class="sub">Smooth 7-day sales curve · hover points for details</div></div></div>
           <div class="card-body">
-            <div class="trend-bars">
-              ${days.map(dy => `<div class="trend-col">
-                <div class="trend-val">${dy.rev > 0 ? money(dy.rev) : '0'}</div>
-                <div class="trend-bar" style="height:${Math.max(6, Math.round((dy.rev / maxRev) * 115))}px" title="${dy.count} orders"></div>
-                <div class="trend-lbl">${dy.label} (${dy.count})</div>
-              </div>`).join('')}
-            </div>
+            ${(() => {
+              const pts = days.map((dy, i) => [(i / (days.length - 1)) * 100, 100 - (dy.rev / maxRev) * 90]);
+              let path = `M${pts[0][0]},${pts[0][1]}`;
+              for (let i = 0; i < pts.length - 1; i++) {
+                const p0 = pts[i], p1 = pts[i + 1], cx = (p0[0] + p1[0]) / 2;
+                path += ` C${cx},${p0[1]} ${cx},${p1[1]} ${p1[0]},${p1[1]}`;
+              }
+              const area = `${path} L100,100 L0,100 Z`;
+              return `<div class="chart-wrap">
+                <div class="chart-y"><span>${money(maxRev)}</span><span>${money(Math.round(maxRev*0.5))}</span><span>0</span></div>
+                <div class="chart-main">
+                  <div class="chart-area">
+                    <svg class="chart-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+                      <defs><linearGradient id="rosGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--accent)" stop-opacity="0.24"/><stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
+                      <line x1="0" y1="25" x2="100" y2="25" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
+                      <line x1="0" y1="50" x2="100" y2="50" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
+                      <line x1="0" y1="75" x2="100" y2="75" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
+                      <path d="${area}" fill="url(#rosGrad)"/>
+                      <path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+                    </svg>
+                    ${pts.map((p, i) => `<div class="chart-dot" style="left:${p[0]}%;top:${p[1]}%" data-tip="${days[i].label}: ${money(days[i].rev)} (${days[i].count})"></div>`).join('')}
+                  </div>
+                  <div class="chart-x">${days.map(dy => `<span>${dy.label} (${dy.count})</span>`).join('')}</div>
+                </div>
+              </div>`;
+            })()}
           </div>
         </div>
 
@@ -1064,8 +1083,36 @@
     backToConsole() { CustomerApp.stop(); $('#customerApp').classList.remove('open'); $('#consoleApp').style.display = 'flex'; },
     toggleVoice() { VoiceEngine.toggleMute(); render(); },
     testVoice() { VoiceEngine.test(effRole()); },
-    toggleTheme() { const h = document.documentElement; h.dataset.theme = h.dataset.theme === 'dark' ? 'light' : 'dark'; }
+    toggleThemeMenu(e) { e.stopPropagation(); $('#themeMenu')?.classList.toggle('open'); },
+    setTheme(mode) {
+      document.documentElement.setAttribute('data-theme', mode);
+      document.body.setAttribute('data-theme', mode);
+      $$('.theme-opt').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+      try { localStorage.setItem('ros_v5_theme', mode); } catch(e) {}
+      $('#themeMenu')?.classList.remove('open');
+      toast('Theme: ' + mode.charAt(0).toUpperCase() + mode.slice(1));
+    }
   };
+
+  document.addEventListener('click', (e) => {
+    const m = $('#themeMenu');
+    if (m && m.classList.contains('open') && !m.contains(e.target) && !e.target.closest('.theme-anchor')) m.classList.remove('open');
+  });
+  function updateClock() {
+    const el = $('#liveClock'); if (!el) return;
+    const now = new Date(); let h = now.getHours(), m = now.getMinutes();
+    const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; m = m < 10 ? '0' + m : m;
+    el.textContent = `${h}:${m} ${ap}`;
+  }
+  setInterval(updateClock, 1000); updateClock();
+  try {
+    const savedTheme = localStorage.getItem('ros_v5_theme');
+    if (savedTheme) {
+      document.documentElement.setAttribute('data-theme', savedTheme);
+      document.body.setAttribute('data-theme', savedTheme);
+      $$('.theme-opt').forEach(b => b.classList.toggle('active', b.dataset.mode === savedTheme));
+    }
+  } catch (e) {}
 
   async function boot() {
     if (location.hash.startsWith('#customer')) {

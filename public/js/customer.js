@@ -189,7 +189,7 @@ window.CustomerApp = (function() {
       render();
     } catch (e) {
       if (!silent && !cState.data) {
-        document.getElementById('phoneScreen').innerHTML = `<div style="padding:36px;text-align:center;color:#1a1208"><h3>Unavailable</h3><p style="color:#666;margin-top:8px">${esc(e.message)}</p><button class="btn btn-primary btn-sm" style="margin-top:14px" onclick="CustomerApp.open('${esc(cState.tableName)}')">Retry</button></div>`;
+        document.getElementById('phoneScreen').innerHTML = `<div style="padding:36px;text-align:center;color:var(--text)"><h3>Unavailable</h3><p style="color:#666;margin-top:8px">${esc(e.message)}</p><button class="btn btn-primary btn-sm" style="margin-top:14px" onclick="CustomerApp.open('${esc(cState.tableName)}')">Retry</button></div>`;
       }
     }
   }
@@ -241,7 +241,7 @@ window.CustomerApp = (function() {
     // ---- VIEW BILL & ORDERS TAB ----
     if (cState.view === 'bill') {
       screen.innerHTML = `${hero}
-        <div class="cust-body" style="padding-bottom:84px;color:#1a1208">
+        <div class="cust-body" style="padding-bottom:84px;color:var(--text)">
           <div style="background:var(--accent);color:#fff;border-radius:16px;padding:16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center">
             <div>
               <div style="font-size:11px;opacity:.88;font-weight:700;text-transform:uppercase">Exact Running Table Bill</div>
@@ -257,14 +257,14 @@ window.CustomerApp = (function() {
           ${table_orders.length ? table_orders.map(o => {
             const stMap = { new:['Waiting for Chef','#f59e0b'], prep:['Cooking','#3b82f6'], ready:['Ready','#10b981'], served:['Served','#8b5cf6'], rejected:['Rejected','#ef4444'] };
             const [stLabel, stCol] = stMap[o.status] || [o.status, '#666'];
-            return `<div style="background:#fff;border:1px solid #ede5d8;border-radius:14px;padding:13px;margin-bottom:10px">
+            return `<div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px;margin-bottom:10px">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
                 <b>${esc(o.order_code)}</b>
                 <span style="background:${stCol};color:#fff;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:800">${stLabel}</span>
               </div>
               ${o.chef_message ? `<div style="background:#eff6ff;color:#1d4ed8;padding:7px 10px;border-radius:8px;font-size:12px;margin-bottom:6px">👨‍🍳 ${esc(o.chef_message)}</div>` : ''}
               ${o.status==='rejected' && o.rejected_reason ? `<div style="background:#fef2f2;color:#b91c1c;padding:7px 10px;border-radius:8px;font-size:12px;margin-bottom:6px">❌ ${esc(o.rejected_reason)}</div>` : ''}
-              ${(o.items||[]).map(i => `<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;color:#5e503f">
+              ${(o.items||[]).map(i => `<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0;color:var(--text-2)">
                 <span>${esc(i.emoji||'🍽️')} ${esc(i.name)} ${i.variant?'('+esc(i.variant)+')':''} × ${i.qty}</span>
                 <b>${money(i.price * i.qty)}</b>
               </div>`).join('')}
@@ -272,9 +272,9 @@ window.CustomerApp = (function() {
                 <span>Order Total</span><span style="color:var(--accent)">${money(o.total)}</span>
               </div>
             </div>`;
-          }).join('') : '<div style="text-align:center;padding:24px;color:#8c7d6b">No orders placed in this session yet.</div>'}
+          }).join('') : '<div style="text-align:center;padding:24px;color:var(--text-3)">No orders placed in this session yet.</div>'}
 
-          ${session_services?.length ? `<div style="background:#fff;border:1px solid #ede5d8;border-radius:14px;padding:13px;margin-top:10px">
+          ${session_services?.length ? `<div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px;margin-top:10px">
             <b style="font-size:13px;display:block;margin-bottom:6px">🛎️ Paid Additional Services</b>
             ${session_services.map(s => `<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:3px 0"><span>${esc(s.label)}</span><b>${money(s.price)}</b></div>`).join('')}
           </div>` : ''}
@@ -287,9 +287,9 @@ window.CustomerApp = (function() {
       const waiterLeft = cooldownLeft('waiter');
       const billLeft = cooldownLeft('bill');
       screen.innerHTML = `${hero}
-        <div class="cust-body" style="color:#1a1208">
+        <div class="cust-body" style="color:var(--text)">
           <b style="font-size:15px;display:block;margin-bottom:4px">Quick Table Services</b>
-          <p style="font-size:12px;color:#7a6c5d;margin-bottom:12px">Tap any service to select quantity & confirm (60s cooldown prevents duplicate requests)</p>
+          <p style="font-size:12px;color:var(--text-3);margin-bottom:12px">Tap any service to select quantity & confirm (60s cooldown prevents duplicate requests)</p>
           <div class="svc-grid">
             <button class="svc-btn" ${waiterLeft?'disabled style="opacity:.55"':''} onclick="CustomerApp.confirmService(null,'waiter','Call Waiter',0)">
               ${waiterLeft ? `⏳ Wait ${waiterLeft}s` : '🔔 Call Waiter'}
@@ -314,22 +314,22 @@ window.CustomerApp = (function() {
     if (cState.view === 'reserve') {
       const tiers = config.loyalty_tiers || [];
       screen.innerHTML = `${hero}
-        <div class="cust-body" style="color:#1a1208">
+        <div class="cust-body" style="color:var(--text)">
           ${customer ? `<div style="background:linear-gradient(135deg,#1e1b4b,#312e81);color:#fff;border-radius:16px;padding:16px;margin-bottom:14px">
             <div style="font-size:11px;opacity:.8;font-weight:700;text-transform:uppercase">Your Loyalty Status</div>
             <div style="font-size:20px;font-weight:900;margin:2px 0">👑 ${esc(customer.tier)} Member</div>
             <div style="font-size:12px;opacity:.9">Visits: ${customer.visits} · Lifetime Spend: ${money(customer.lifetime_spend)}</div>
-          </div>` : `<div style="background:#fff8ed;border:1px solid #fde68a;border-radius:14px;padding:12px;margin-bottom:14px;font-size:12px;color:#92400e">✨ Enter your phone number below to unlock <b>Loyalty Tiers</b> (${tiers.map(t=>t.name).join(' → ')}) and Advance Reservations!</div>`}
+          </div>` : `<div style="background:var(--warn-soft);border:1px solid var(--warn);border-radius:14px;padding:12px;margin-bottom:14px;font-size:12px;color:#92400e">✨ Enter your phone number below to unlock <b>Loyalty Tiers</b> (${tiers.map(t=>t.name).join(' → ')}) and Advance Reservations!</div>`}
 
-          <div style="background:#fff;border:1px solid #ede5d8;border-radius:16px;padding:16px">
+          <div style="background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px">
             <h4 style="font-size:16px;font-weight:900;margin-bottom:10px">📅 Advance Table Reservation</h4>
-            <div class="field"><label style="color:#5e503f">Guest Name</label><input id="resName" value="${esc(cState.guest?.name || '')}" style="background:#faf7f2;color:#1a1208;border-color:#ddd"></div>
-            <div class="field"><label style="color:#5e503f">Phone Number</label><input id="resPhone" type="tel" value="${esc(cState.guest?.phone || '')}" style="background:#faf7f2;color:#1a1208;border-color:#ddd"></div>
+            <div class="field"><label style="color:var(--text-2)">Guest Name</label><input id="resName" value="${esc(cState.guest?.name || '')}" style="background:var(--panel-2);color:var(--text);border-color:var(--line-strong)"></div>
+            <div class="field"><label style="color:var(--text-2)">Phone Number</label><input id="resPhone" type="tel" value="${esc(cState.guest?.phone || '')}" style="background:var(--panel-2);color:var(--text);border-color:var(--line-strong)"></div>
             <div class="form-row">
-              <div class="field"><label style="color:#5e503f">Guests</label><input id="resSize" type="number" value="2" min="1" max="20" style="background:#faf7f2;color:#1a1208;border-color:#ddd"></div>
-              <div class="field"><label style="color:#5e503f">Date & Time</label><input id="resTime" type="datetime-local" style="background:#faf7f2;color:#1a1208;border-color:#ddd"></div>
+              <div class="field"><label style="color:var(--text-2)">Guests</label><input id="resSize" type="number" value="2" min="1" max="20" style="background:var(--panel-2);color:var(--text);border-color:var(--line-strong)"></div>
+              <div class="field"><label style="color:var(--text-2)">Date & Time</label><input id="resTime" type="datetime-local" style="background:var(--panel-2);color:var(--text);border-color:var(--line-strong)"></div>
             </div>
-            <div class="field"><label style="color:#5e503f">Special Request (Optional)</label><input id="resNote" placeholder="Birthday, Window seat..." style="background:#faf7f2;color:#1a1208;border-color:#ddd"></div>
+            <div class="field"><label style="color:var(--text-2)">Special Request (Optional)</label><input id="resNote" placeholder="Birthday, Window seat..." style="background:var(--panel-2);color:var(--text);border-color:var(--line-strong)"></div>
             <button id="resBtn" class="btn btn-primary btn-block" onclick="CustomerApp.submitReservation()">Book Table in Advance</button>
           </div>
         </div>${nav}`;
@@ -340,13 +340,13 @@ window.CustomerApp = (function() {
     if (cState.view === 'feedback') {
       screen.innerHTML = `${hero}
         <div class="cust-body">
-          <div style="background:#fff;border:1px solid #ede5d8;border-radius:18px;padding:20px;text-align:center;color:#1a1208">
+          <div style="background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px;text-align:center;color:var(--text)">
             <h4 style="font-size:17px;font-weight:900;margin-bottom:4px">How was your experience?</h4>
-            <p style="font-size:12px;color:#7a6c5d;margin-bottom:14px">Your feedback goes straight to the restaurant owner</p>
+            <p style="font-size:12px;color:var(--text-3);margin-bottom:14px">Your feedback goes straight to the restaurant owner</p>
             <div style="display:flex;justify-content:center;gap:6px;margin-bottom:14px">
               ${[1,2,3,4,5].map(n => `<button class="star-btn ${n<=cState.fbRating?'on':''}" onclick="CustomerApp.setRating(${n})">★</button>`).join('')}
             </div>
-            <textarea id="custFbMsg" rows="3" placeholder="Optional message or suggestion..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:10px;background:#faf7f2;color:#1a1208;margin-bottom:12px"></textarea>
+            <textarea id="custFbMsg" rows="3" placeholder="Optional message or suggestion..." style="width:100%;padding:10px;border:1px solid var(--line-strong);border-radius:10px;background:var(--panel-2);color:var(--text);margin-bottom:12px"></textarea>
             <button class="btn btn-primary btn-block" onclick="CustomerApp.submitFeedback()">Submit Feedback</button>
           </div>
         </div>${nav}`;
@@ -386,14 +386,14 @@ window.CustomerApp = (function() {
           const qtyInCart = cState.cart.filter(l => l.id === m.id).reduce((s, l) => s + l.qty, 0);
           return `<div class="menu-item-c" onclick="CustomerApp.tapDish('${m.id}')">
             <div class="mi-emoji">${m.photo_path ? `<img src="${esc(m.photo_path)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:12px">` : esc(m.emoji||'🍛')}</div>
-            <div style="flex:1;min-width:0;color:#1a1208">
+            <div style="flex:1;min-width:0;color:var(--text)">
               <div style="font-weight:800;font-size:13.5px;display:flex;align-items:center;gap:5px">
                 <span class="veg-dot ${esc(m.dietary)}"></span>
                 <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(tName(m))}</span>
                 ${m.is_spicy?'<span>🌶️</span>':''}
                 ${m.is_special?'<span style="font-size:10px;background:#fef3c7;color:#b45309;padding:1px 5px;border-radius:5px">★</span>':''}
               </div>
-              <div style="font-size:11.5px;color:#7a6c5d;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(tDesc(m))}</div>
+              <div style="font-size:11.5px;color:var(--text-3);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(tDesc(m))}</div>
               <div style="display:flex;align-items:center;gap:7px;margin-top:4px;flex-wrap:wrap">
                 <b style="color:var(--accent);font-size:13.5px">${money(m.price)}</b>
                 ${m.stock_count !== null && m.stock_count <= 5 ? `<span style="font-size:10px;background:#fee2e2;color:#b91c1c;padding:1px 6px;border-radius:5px;font-weight:700">Only ${m.stock_count} left</span>` : ''}
@@ -402,17 +402,17 @@ window.CustomerApp = (function() {
             </div>
             <div class="mi-add">${qtyInCart || '+'}</div>
           </div>`;
-        }).join('') || '<div style="text-align:center;padding:30px;color:#8c7d6b">No dishes match this filter.</div>'}
+        }).join('') || '<div style="text-align:center;padding:30px;color:var(--text-3)">No dishes match this filter.</div>'}
       </div>
       ${cartCount ? `<div class="cart-bar"><button class="cb-btn" onclick="CustomerApp.openCart()"><span>🛒 View Cart (${cartCount})</span><span>${money(cartSub)}</span></button></div>` : ''}
       <div class="cart-drawer" id="custCartDrawer" onclick="if(event.target===this)CustomerApp.closeCart()">
-        <div class="cart-panel" style="color:#1a1208">
-          <div style="padding:16px 20px 10px;border-bottom:1px solid #ede5d8;display:flex;justify-content:space-between;align-items:center">
-            <h4 style="font-size:16px;font-weight:800;color:#1a1208">🛒 Table ${esc(tableDisplay)} Cart</h4>
-            <button onclick="CustomerApp.closeCart()" style="font-size:20px;color:#1a1208;padding:4px 8px">✕</button>
+        <div class="cart-panel" style="color:var(--text)">
+          <div style="padding:16px 20px 10px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center">
+            <h4 style="font-size:16px;font-weight:800;color:var(--text)">🛒 Table ${esc(tableDisplay)} Cart</h4>
+            <button onclick="CustomerApp.closeCart()" style="font-size:20px;color:var(--text);padding:4px 8px">✕</button>
           </div>
           <div style="padding:10px 20px;overflow-y:auto;flex:1" id="custCartBody"></div>
-          <div style="padding:14px 20px 18px;border-top:1px solid #ede5d8" id="custCartFoot"></div>
+          <div style="padding:14px 20px 18px;border-top:1px solid var(--line)" id="custCartFoot"></div>
         </div>
       </div>
       ${nav}
@@ -431,21 +431,21 @@ window.CustomerApp = (function() {
 
     document.getElementById('custCartBody').innerHTML = `
       ${cState.cart.map((l, idx) => `
-        <div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #f2ebe1;color:#1a1208">
+        <div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);color:var(--text)">
           <div style="width:42px;height:42px;border-radius:10px;background:#fff4e6;display:grid;place-items:center;font-size:22px;overflow:hidden;flex:none">
             ${l.photo_path ? `<img src="${esc(l.photo_path)}" style="width:100%;height:100%;object-fit:cover">` : esc(l.emoji||'🍛')}
           </div>
           <div style="flex:1;min-width:0">
-            <b style="font-size:13.5px;display:block;color:#1a1208">${esc(l.name)} ${l.variant?'('+esc(l.variant)+')':''}</b>
-            ${l.addons?.length?`<div style="font-size:11px;color:#7a6c5d">+ ${l.addons.map(esc).join(', ')}</div>`:''}
+            <b style="font-size:13.5px;display:block;color:var(--text)">${esc(l.name)} ${l.variant?'('+esc(l.variant)+')':''}</b>
+            ${l.addons?.length?`<div style="font-size:11px;color:var(--text-3)">+ ${l.addons.map(esc).join(', ')}</div>`:''}
             <small style="color:var(--accent);font-weight:700">${money(l.price)}</small>
           </div>
-          <button onclick="CustomerApp.qty(${idx},-1)" style="width:30px;height:30px;border-radius:8px;background:#f4ede3;color:#1a1208;font-weight:900;font-size:16px">−</button>
-          <b style="min-width:20px;text-align:center;color:#1a1208">${l.qty}</b>
-          <button onclick="CustomerApp.qty(${idx},1)" style="width:30px;height:30px;border-radius:8px;background:#f4ede3;color:#1a1208;font-weight:900;font-size:16px">+</button>
+          <button onclick="CustomerApp.qty(${idx},-1)" style="width:30px;height:30px;border-radius:8px;background:var(--panel-2);color:var(--text);font-weight:900;font-size:16px">−</button>
+          <b style="min-width:20px;text-align:center;color:var(--text)">${l.qty}</b>
+          <button onclick="CustomerApp.qty(${idx},1)" style="width:30px;height:30px;border-radius:8px;background:var(--panel-2);color:var(--text);font-weight:900;font-size:16px">+</button>
         </div>
       `).join('')}
-      ${upsells.length ? `<div style="margin-top:12px;background:#fff8ed;border:1px solid #fde68a;border-radius:12px;padding:10px;color:#1a1208">
+      ${upsells.length ? `<div style="margin-top:12px;background:var(--warn-soft);border:1px solid var(--warn);border-radius:12px;padding:10px;color:var(--text)">
         <div style="font-size:11px;font-weight:800;color:#b45309;margin-bottom:6px">✨ PAIRS WELL WITH</div>
         ${upsells.map(u => `<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;font-size:12.5px">
           <span>${esc(u.emoji||'🍽️')} ${esc(tName(u))} · <b>${money(u.price)}</b></span>
@@ -455,8 +455,8 @@ window.CustomerApp = (function() {
     `;
 
     document.getElementById('custCartFoot').innerHTML = `
-      <div style="display:flex;justify-content:space-between;font-weight:900;font-size:16px;margin-bottom:10px;color:#1a1208"><span>Cart Total</span><span style="color:var(--accent)">${money(sub)}</span></div>
-      <input id="custNotes" value="${esc(cState.pendingNotes)}" oninput="CustomerApp.setNotes(this.value)" placeholder="Cooking notes (optional)..." style="width:100%;padding:10px;border:1px solid #d6cdc0;border-radius:10px;margin-bottom:10px;background:#faf7f2;color:#1a1208">
+      <div style="display:flex;justify-content:space-between;font-weight:900;font-size:16px;margin-bottom:10px;color:var(--text)"><span>Cart Total</span><span style="color:var(--accent)">${money(sub)}</span></div>
+      <input id="custNotes" value="${esc(cState.pendingNotes)}" oninput="CustomerApp.setNotes(this.value)" placeholder="Cooking notes (optional)..." style="width:100%;padding:10px;border:1px solid var(--line-strong);border-radius:10px;margin-bottom:10px;background:var(--panel-2);color:var(--text)">
       <button class="btn btn-primary btn-block" onclick="CustomerApp.openConfirmOrder()">Review & Confirm Order →</button>
     `;
   }

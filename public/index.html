@@ -1,14 +1,15 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="midnight">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Restaurant OS Pro v5.0</title>
+  <title>Restaurant OS Pro v5.1</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@400;500;600;700;800&family=Syne:wght@700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
-<body>
+<body data-theme="midnight">
 
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></symbol>
@@ -26,74 +27,90 @@
   <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
   <symbol id="i-bag" viewBox="0 0 24 24"><path d="M6 7h12l1 13H5L6 7z"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
-  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".9" fill="currentColor" stroke="none"/><circle cx="17.5" cy="10.5" r=".9" fill="currentColor" stroke="none"/><circle cx="8.5" cy="7.5" r=".9" fill="currentColor" stroke="none"/><circle cx="6.5" cy="12.5" r=".9" fill="currentColor" stroke="none"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C22 6.01 17.46 2 12 2Z"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 </svg>
 
-<!-- SECURED LOGIN SCREEN (Min 6-Char Password) -->
+<!-- SECURED LOGIN SCREEN -->
 <div class="login-screen" id="loginScreen">
   <div class="login-card" style="text-align:left">
     <div style="text-align:center;margin-bottom:16px">
-      <div style="font-size:40px;margin-bottom:6px">🍛</div>
-      <h2>Restaurant OS Pro v5</h2>
+      <div style="font-size:38px;margin-bottom:6px">🍛</div>
+      <h2>Restaurant OS Pro</h2>
       <p>Sign in with Email / Login ID & Password (min 6 chars)</p>
     </div>
     <div class="field"><label>Login ID / Email</label><input id="loginIdInput" type="text" placeholder="admin@hotel.com" autocomplete="username" /></div>
     <div class="field"><label>Password (min 6 characters)</label><input id="loginPassInput" type="password" placeholder="Enter password" autocomplete="current-password" onkeydown="if(event.key==='Enter')App.login()" /></div>
     <button class="btn btn-primary btn-block" id="loginBtn" onclick="App.login()">Sign In Securely</button>
+    <a href="/assets/restaurant-os-staff.apk" download class="apk-btn" style="margin-top:12px">📥 Download Staff Android App (.apk)</a>
   </div>
 </div>
 
-<!-- CONSOLE APP -->
+<!-- B2 ENTERPRISE CONSOLE APP -->
 <div class="app" id="consoleApp" style="display:none">
-  <aside class="sidebar" id="sidebar">
-    <div class="brand">
-      <div class="brand-mark" id="brandMark">🍛</div>
-      <div class="brand-txt"><strong id="brandName">Restaurant OS</strong><span id="brandTag">Pro v5.0</span></div>
-    </div>
-    <div class="role-switch" style="cursor:default">
-      <div class="role-ico" id="roleIco">AD</div>
-      <div class="meta"><strong id="roleName">User</strong><span id="roleUser">ROLE</span></div>
-      <button class="btn btn-ghost btn-xs" onclick="App.changePassModal()" title="Change Password">🔑</button>
-      <button class="btn btn-ghost btn-xs" onclick="App.logout()">Out</button>
-    </div>
-    <div id="rolePreviewWrap" style="padding:0 12px 10px;display:none">
-      <select id="rolePreviewSel" class="oselect" style="width:100%;max-width:none" onchange="App.setPreviewRole(this.value)">
-        <option value="">👁️ View Interface As: My Role</option>
-        <option value="admin">👁️ Preview: Admin Interface</option>
-        <option value="manager">👁️ Preview: Manager Interface</option>
-        <option value="chef">👁️ Preview: Chef KDS Interface</option>
-        <option value="waiter">👁️ Preview: Waiter Interface</option>
-      </select>
-    </div>
-    <nav class="nav" id="nav"></nav>
-    <div class="sidebar-foot">
-      <button class="preview-btn" onclick="App.openCustomer('T-01')">📱 Preview Customer Menu</button>
-    </div>
-  </aside>
-  <div class="sidebar-backdrop" onclick="document.getElementById('sidebar').classList.remove('open')"></div>
+  <div class="staff-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" id="brandMark">🍛</div>
+        <div class="brand-txt"><strong id="brandName">Restaurant OS</strong><span id="brandTag">Pro v5.1</span></div>
+      </div>
+      <div class="role-switch">
+        <div class="role-ico" id="roleIco">AD</div>
+        <div class="meta"><strong id="roleName">User</strong><span id="roleUser">ROLE</span></div>
+        <button class="btn btn-ghost btn-xs" onclick="App.changePassModal()" title="Change Password">🔑</button>
+        <button class="btn btn-ghost btn-xs" onclick="App.logout()">Out</button>
+      </div>
+      <div id="rolePreviewWrap" style="padding:0 12px 8px;display:none">
+        <select id="rolePreviewSel" class="oselect" style="width:100%" onchange="App.setPreviewRole(this.value)">
+          <option value="">👁️ View As: My Role</option>
+          <option value="admin">👁️ Preview: Admin</option>
+          <option value="manager">👁️ Preview: Manager</option>
+          <option value="chef">👁️ Preview: Chef KDS</option>
+          <option value="waiter">👁️ Preview: Waiter</option>
+        </select>
+      </div>
+      <nav class="nav" id="nav"></nav>
+      <div class="sidebar-foot">
+        <button class="preview-btn" onclick="App.openCustomer('T-01')">📱 Preview Customer Menu</button>
+        <a href="/assets/restaurant-os-staff.apk" download class="apk-btn">📥 Download Staff APK</a>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" onclick="document.getElementById('sidebar').classList.remove('open')"></div>
 
-  <div class="main">
-    <div id="subBanner" class="sub-banner" style="display:none"></div>
-    <div id="previewBanner" class="role-preview-bar" style="display:none">
-      <span id="previewBannerTxt">Viewing Interface Preview</span>
-      <button class="btn btn-xs" style="background:rgba(255,255,255,.2);color:#fff" onclick="App.setPreviewRole('')">Exit Preview</button>
+    <div class="main">
+      <div id="subBanner" class="sub-banner" style="display:none"></div>
+      <div id="previewBanner" class="role-preview-bar" style="display:none">
+        <span id="previewBannerTxt">Viewing Interface Preview</span>
+        <button class="btn btn-xs" style="background:rgba(255,255,255,.2);color:#fff" onclick="App.setPreviewRole('')">Exit Preview</button>
+      </div>
+      <header class="topbar">
+        <button class="hamburger" onclick="document.getElementById('sidebar').classList.toggle('open')"><svg class="i"><use href="#i-menu"/></svg></button>
+        <div>
+          <div class="page-title" id="pageTitle">Dashboard</div>
+          <div class="page-sub"><span class="role-pill" id="rolePill">ADMIN</span><span id="pageSub"></span></div>
+        </div>
+        <div class="topbar-spacer"></div>
+        <div class="status-pill"><span class="pulse"></span>Live</div>
+        <div class="clock-mono" id="liveClock">--:--</div>
+        <button id="dutyBtn" class="duty-pill duty-off" onclick="App.toggleDuty()">🕒 Clock In</button>
+        <div class="voice-bar">
+          <button id="voiceMuteBtn" class="v-on" onclick="App.toggleVoice()">🔔🔊 On</button>
+          <button onclick="App.testVoice()">▶</button>
+        </div>
+        <div class="theme-anchor">
+          <button class="icon-btn" title="5-Mode Appearance" onclick="App.toggleThemeMenu(event)"><svg class="i"><use href="#i-palette"/></svg></button>
+          <div class="theme-menu" id="themeMenu">
+            <div class="theme-menu-head">Appearance</div>
+            <button class="theme-opt" data-mode="midnight" onclick="App.setTheme('midnight')"><span class="swatch sw-midnight"></span><span>Midnight</span></button>
+            <button class="theme-opt" data-mode="arctic" onclick="App.setTheme('arctic')"><span class="swatch sw-arctic"></span><span>Arctic (Light)</span></button>
+            <button class="theme-opt" data-mode="sunset" onclick="App.setTheme('sunset')"><span class="swatch sw-sunset"></span><span>Sunset</span></button>
+            <button class="theme-opt" data-mode="mocha" onclick="App.setTheme('mocha')"><span class="swatch sw-mocha"></span><span>Mocha</span></button>
+            <button class="theme-opt" data-mode="neon" onclick="App.setTheme('neon')"><span class="swatch sw-neon"></span><span>Neon</span></button>
+          </div>
+        </div>
+      </header>
+      <main class="content" id="content"></main>
     </div>
-    <header class="topbar">
-      <button class="hamburger" onclick="document.getElementById('sidebar').classList.toggle('open')"><svg class="i"><use href="#i-menu"/></svg></button>
-      <div>
-        <div class="page-title" id="pageTitle">Dashboard</div>
-        <div class="page-sub"><span class="role-pill" id="rolePill">ADMIN</span><span id="pageSub"></span></div>
-      </div>
-      <div class="topbar-spacer"></div>
-      <button id="dutyBtn" class="duty-pill duty-off" onclick="App.toggleDuty()">🕒 Clock In</button>
-      <div class="voice-bar">
-        <button id="voiceMuteBtn" class="v-on" onclick="App.toggleVoice()">🔔🔊 On</button>
-        <button onclick="App.testVoice()">▶</button>
-      </div>
-      <button class="icon-btn" onclick="App.toggleTheme()"><svg class="i"><use href="#i-sun"/></svg></button>
-    </header>
-    <main class="content" id="content"></main>
   </div>
 </div>
 
@@ -102,9 +119,9 @@
   <div class="chef-popup">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
       <span class="badge b-red">🔥 NEW INCOMING ORDER</span>
-      <b id="cpTable" style="font-size:19px;color:var(--accent)">TABLE T-01</b>
+      <b id="cpTable" style="font-size:18px;color:var(--accent)">TABLE T-01</b>
     </div>
-    <div id="cpItems" style="background:var(--surface-2);border-radius:12px;padding:12px;margin-bottom:12px;font-size:13.5px"></div>
+    <div id="cpItems" style="background:var(--panel-2);border-radius:10px;padding:12px;margin-bottom:12px;font-size:13px"></div>
     <div class="field">
       <label>Optional Message to Customer (Wait time or Rejection reason)</label>
       <input id="cpMsg" placeholder="e.g. Preparing fresh (15m) OR Dish finished..." />
@@ -117,7 +134,7 @@
   </div>
 </div>
 
-<!-- CUSTOMER QR APP -->
+<!-- B1 ORBITAL CUSTOMER QR APP -->
 <div class="customer-wrap" id="customerApp">
   <div class="customer-bar" id="custTopBar">
     <button class="btn btn-ghost btn-sm" onclick="App.backToConsole()">← Back to Console</button>
